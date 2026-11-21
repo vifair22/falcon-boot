@@ -6,7 +6,8 @@ well. A distilled Ventoy: drag-and-drop ISO booting, plus a
 first-class path for booting a personal LUKS-backed OS via a Unified Kernel
 Image. Section 11 draws every route both loaders take.
 
-Status: pre-1.0 MVP. This document is the source of truth for architecture and
+Status: 1.0 (Manual Section 14.4 says what stays compatible across 1.x). This
+document is the source of truth for architecture and
 scope. It is written to be read cold, months from now, by the person who has to
 change it.
 
@@ -331,8 +332,10 @@ sixteen slots of up to 64 KiB, 1 MiB below 4 GiB, least recently used
 replaced; a miss reads the whole window, cut at the device's end, in one
 call. Some firmware charges per call rather than per byte (an ASUS B550's
 AMI USB driver takes about 70 ms for any read up to 64 KiB of a Kingston
-stick), and the drivers' metadata reads are a few KiB each, so it is the
-call count that the windows cut (`FalconReadInfo`, Section 5.5, counts
+DataTraveler Max: in BOT mode the stick holds the first command after a
+READ that is not a READ until about 68 ms after it, and AMI sends one
+before every 64 KiB), and the drivers' metadata reads are a few KiB each,
+so it is the call count that the windows cut (`FalconReadInfo`, Section 5.5, counts
 them). A window's fill is also how long a key waits while the menu's probe
 reads (Section 7.8), so each device's window is sized from its own fills on
 the loader's clock: every full fill scales the next window by a tenth of a
@@ -1358,7 +1361,7 @@ appliance does only what needs the private key (Section 7.5). Media parsers
 in the loader live in `falcon-core`, EFI-free, host-tested, with corruption
 sweeps and fuzzing, and only ever read.
 
-What that puts in the loader, each a milestone in the roadmap:
+What that puts in the loader:
 
 - **A read-only ISO9660 (+ Rock Ridge, Joliet) and UDF reader in
   `falcon-core`**, registered in the filesystem registry like exFAT and
@@ -1413,14 +1416,14 @@ installers (Debian netinst, Alpine, Proxmox) boot direct through the hook's
 fallbacks: the extent map carried in the initrd, a loop device where the
 kernel has no device-mapper, a module package read out of the ISO's own pool
 where the initramfs has neither, and a short table of per-distro nudges
-(roadmap M4). With Secure Boot on, Enter takes the same route through the
+With Secure Boot on, Enter takes the same route through the
 ISO's own shim when the kernel carries SBAT metadata (D3a: Fedora, Rocky,
 Alma), which boots it with no blessing wherever db trusts the Microsoft CA;
 other kernels go through the ISO's own signed
 GRUB with a grub.cfg of ours (D3b), and chainload only when that cannot
 apply either (Section 11.2.2).
 
-**Windows** (roadmap M6) boots from a stock ISO with nothing prepared. When
+**Windows** boots from a stock ISO with nothing prepared. When
 Enter lands on a Windows row, the loader reads `\sources\boot.wim` out of the
 ISO's UDF tree, patches it in memory (`falcon-core/src/wim`), and serves the
 ISO through the virtual CD with the patch laid over it (`falcon-efi/src/win`).
@@ -1451,7 +1454,7 @@ answer file does without a process outliving Setup. On a machine with no
 TPM, stock Setup stops at the requirements screen; with both options it goes
 from the product key straight to disk selection.
 
-**BSD** media (roadmap M7) takes a third route, because a FreeBSD kernel
+**BSD** media takes a third route, because a FreeBSD kernel
 loses the virtual CD exactly as a Linux one does and has no initramfs for
 falcon-hook to ride in. What it has instead is a loader that will load a file
 into RAM as a memory disk and mount root from it, which needs no kernel module
@@ -3983,7 +3986,7 @@ flowchart TD
     S12["stages 1 and 2, as 11.3.2<br/>the boot partition is the ESP, or the station partition on a disk with none"] --> BM["bios_main, station_main (station/station.c)<br/>e820_read"]
     BM --> DSK["scan_disks: the boot drive, then every drive the BDA counts (0x475)<br/>each one's table (MBR or GPT) and disk id"]
     DSK --> IR["on the boot drive: install_boot_record (the install ID),<br/>marker_take (the marker sector, cleared before it is believed)"]
-    IR --> SP["read_station: the boot partition mounted (FAT)<br/>/MEMTEST.BIN present? /STATION.INI parsed (stationini.c)"]
+    IR --> SP["read_station: the boot partition mounted (FAT)<br/>/MEMTEST.BIN present? /STATION.INI parsed (stationini.c),<br/>else /EFI/falcon/STATION.INI (an ESP's UEFI half)"]
     SP --> SH["find_shelves: partitions whose LUKS2 token or /.falcon is a shelf<br/>record of the install; pos_list: a plaintext shelf's UKIs are rows<br/>(uki-&lt;stem&gt;), an encrypted shelf one row, Personal OS (encrypted)"]
     SH --> CH["find_chains: each MBR primary but the station partition whose boot<br/>sector (FAT32: and its sectors 2, 12) carries a known loader<br/>(vbr_identify): mbr-&lt;sig&gt;-p&lt;n&gt;; each other disk whose LBA 0 has<br/>boot code and an active entry: mbr-&lt;sig&gt; or gpt-&lt;8&gt;<br/>(core's media/vbr.c, which the installer shares)"]
     CH --> APP["station-legacy only (legacy_rows): jroute_init over the station<br/>partition, the rows cd, cf, usb whose driver and controller are there;<br/>station_add_own_shelf: each UKI in its /uki a row by its .osrel name"]
@@ -4260,6 +4263,7 @@ own (Windows then gives it no volume, Section 3.1).
 the ESP's reserved sectors, its one `boot` record naming them, and
 `STATION.INI`, `MEMTEST.BIN` and on legacy the drivers at its root, beside
 the UEFI station's `\EFI\falcon\`, whose own `STATION.INI` differs in its rows.
+With no `STATION.INI` at the root the BIOS half reads the UEFI half's (12.7).
 Stage 2 is in `FALCON-BIOS` on GPT and at LBA 1 on MBR. No station partition.
 FAT cannot grow its reserved sectors in place, so an ESP without the room has
 to be formatted with `mkfs.fat -F 32 -R 2080`, and every ESP falcon's recipes
@@ -4470,7 +4474,14 @@ so.
 ### 12.7 STATION.INI
 
 On the ESP (`\EFI\falcon\STATION.INI`) or in the station partition's root.
-One `[section]` per entry and `[general]` for the rest:
+A BIOS station on an ESP reads `STATION.INI` at the ESP's root, and when
+there is none there the UEFI station's `\EFI\falcon\STATION.INI`, so a
+dual-mode station can keep one file. Only one is read; the two are never
+merged. The rules below already give each loader its own reading of one
+file: a section only UEFI can match is left out on BIOS, and a `default`
+naming a row the BIOS half does not have is no default there. The UEFI
+station reads its own file only. One `[section]` per entry and `[general]`
+for the rest:
 
 ```
 [general]
@@ -4979,12 +4990,36 @@ from the old boot's log, so `[totp]` is not resealed: update says to boot
 the updated station and run `station totp reseal`. The same holds when the
 jumper itself is a new image (its Authenticode digest moved).
 
+A stick's signing appliance is part of the release too, and blesses with
+the sign tool and falcon-hook it was built with (7.5). Each appliance in
+an encrypted p3's `/uki` under the release's name whose Authenticode digest
+is not the release's is replaced. Signing needs the key, and the write
+needs ext4, which core reads but does not write, so update opens the shelf
+with cryptsetup (or uses the OS's mapping) and mounts it: the new image is
+signed with the MOK beside the old under a name the loader does not list
+(5.3), the old one renamed `<name>-prev.efi`, the new one renamed into
+place and synced, and read back by digest and signature. The `-prev.efi`
+is a rollback the chooser lists last; an older one is deleted first, to
+leave room. A p3 without room for both is left as it was. An appliance p3
+does not hold is not added.
+
+`--replace-shim <dir>` writes shim and MokManager from a directory over
+the ones on p1 (or in `\EFI\falcon`), each saved first and read back. It is
+the route for a shim the firmware's SBAT level has revoked, which otherwise
+leaves a stick only remaking. The loader keeps the name the old shim
+starts, so a shim naming another next stage is refused. Shim carries its
+own signature (Section 4), and whether a firmware's SBAT level accepts it
+is that firmware's to say.
+
 A pending next-boot marker is cleared, since the stages are written as
 `mkstick bios` writes them. A UEFI station with `[totp]` is resealed in
 the same run (12.15). `make test-core`'s `update-*` cases age a stick and
 a station (a stand-in over the loader, stage 3's header zeroed), update
 them and boot each under OVMF with Secure Boot and under SeaBIOS; the
-refusal case checks a blank disk is left as it was.
+refusal case checks a blank disk is left as it was; `update-appliance`
+puts a stand-in appliance on p3, updates with `--replace-shim`, checks the
+new appliance, its rollback and shim's backups, runs update again to see
+the appliance left alone, and boots through the shim it wrote.
 
 **The station bundle.** A station in the field is updated from a
 **station bundle**, one file per
@@ -5264,7 +5299,10 @@ printed secret, swtpm's own log shows the seed never crossed in the clear
 (on 1.2 the enrollment's plain write is the control), the menu drops the
 code once the probe has run, and the prompt page shows it; then the other
 OVMF build, which moves PCR 0 as a firmware update does, brings the
-warning, and the station still boots its default.
+warning, and the station still boots its default. Its `totp-reseal` cases
+go on from that warning the way Manual 7.6 says: `station totp reseal` from
+that boot's record prints a new secret whose code the next boot shows, and
+`station totp remove` leaves a station that boots with no code line.
 
 ## 13. falcon jump: a boot floppy
 

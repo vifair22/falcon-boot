@@ -50,11 +50,16 @@ STATES = [('off', 'SB off'), ('ms', 'SB on, MS CA'), ('own', 'SB on, own keys'),
           # That i686 with SSE2, PAE and NX: the same ISOs, on the processor
           # Windows 8 and later x86 ask for (falcon-bios/src/win/win.c).
           ('bios32-sse2', 'BIOS, i686 SSE2'),
+          # The Windows rows with the stick on USB, and taken away and back
+          # after Setup is up (tools/coverage/states.sh); shown once a case
+          # has run.
+          ('bios-usb', 'BIOS, USB stick'),
+          ('bios-usb-late', 'BIOS, USB stick late'),
           # The AArch64 machine (tools/coverage/states.sh): the arm64 ISOs
           # and nothing else, run on request. Shown once a case has run.
           ('a64-off', 'AArch64 SB off'), ('a64-ms', 'AArch64 SB on, MS CA'),
           ('a64-own', 'AArch64 SB on, own keys')]
-ON_REQUEST = ('a64-off', 'a64-ms', 'a64-own')
+ON_REQUEST = ('bios-usb', 'bios-usb-late', 'a64-off', 'a64-ms', 'a64-own')
 ROUTE_ORDER = ['dnd', 'chain', 'blessed']
 ROUTE_NAMES = {'dnd': 'drop', 'chain': 'chain', 'blessed': 'bless'}
 # Headline: Secure Boot off, and Secure Boot on where db trusts the Microsoft
@@ -165,6 +170,19 @@ def main():
     w('and listing the disk it found, and serial stayed empty for 300s. Read')
     w('the screenshot before believing one of these.')
     w('')
+    w('A chain cell under UEFI for a Linux or BSD live ISO fails by design:')
+    w("the ISO's own loader starts a system that cannot see the virtual CD")
+    w("after ExitBootServices (DESIGN 6), and Enter's routes are the ones that")
+    w('work. A Windows chain cell reaches Setup with no install source, since')
+    w('c starts the installer unpatched. Scorecards before 1.0 counted many of')
+    w('these as passing: the harness walked onto another row and Enter booted')
+    w('the image (#26).')
+    w('')
+    w('Known failures, each with its issue: memtest86-11-x64 on BIOS, since')
+    w('the BIOS stick boots no .img (#13); windows-xp-pro-x64, which stops in')
+    w('text-mode Setup with STOP 0x7B (#31). opnsense-25.1 is a harness limit:')
+    w('a 4 GB q35 guest cannot hold its 2.2 GB image below 4 GB.')
+    w('')
 
     head = ['ISO', 'tier', 'family']
     for st, name in states:
@@ -203,7 +221,7 @@ def main():
                     fails.append((r['id'], st, rt, v, res['reason']))
             applies[st] = not verdicts or any(v != 'N/A' for v in verdicts)
             if st in ('off', 'moksb', 'bios', 'bios32', 'bios32-sse2',
-                      'a64-off'):
+                      'bios-usb', 'bios-usb-late', 'a64-off'):
                 # SB off, validation off and the BIOS columns headline the
                 # drop route: it is the product's default, and the headline
                 # is what it does.
@@ -225,7 +243,9 @@ def main():
     w('')
     w('## Summary')
     w('')
-    a64_names = {'a64-off': 'AArch64 SB off, drop', 'a64-ms': 'AArch64 SB on, MS CA',
+    a64_names = {'bios-usb': 'BIOS, USB stick, drop',
+                 'bios-usb-late': 'BIOS, USB stick late, drop',
+                 'a64-off': 'AArch64 SB off, drop', 'a64-ms': 'AArch64 SB on, MS CA',
                  'a64-own': 'AArch64 SB on, own keys'}
     w('| tier | ISOs run | SB off, drop | target | SB on, MS CA | target | '
       'SB on, own keys | SB on, validation off, drop | BIOS, drop | '

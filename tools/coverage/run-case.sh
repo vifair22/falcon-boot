@@ -49,7 +49,8 @@
 # and ERROR for a harness problem (QEMU would not start, the menu never came).
 #
 # Usage: tools/coverage/run-case.sh STICK STATE ROUTE OUTDIR [TIMEOUT]
-#   STATE    off | ms | own | moksb | bios | bios32 | bios32-sse2 | a64-off |
+#   STATE    off | ms | own | moksb | bios | bios32 | bios32-sse2 | bios-usb |
+#            bios-usb-late | a64-off |
 #            a64-ms | a64-own   (tools/coverage/states.sh)
 #   ROUTE    dnd      Enter on the image row: whatever the loader does by
 #                     default with an unblessed image
@@ -164,6 +165,14 @@ if [[ "$STATE_BIOS" -eq 1 ]]; then
     # Windows Setup probe judges by what is read from it. The first IDE
     # disk, so the BIOS boots it as 0x80.
     DRIVES=(-drive "id=stick,format=raw,file=$STICK,snapshot=on")
+    # The USB columns: the stick on EHCI, which SeaBIOS boots and every
+    # Windows from XP drives inbox. Its device has an id so the late
+    # column can take it away and put it back.
+    if [[ "$STATE_USB" -eq 1 ]]; then
+        DRIVES=(-device usb-ehci,id=ehci
+                -drive "if=none,id=stick,format=raw,file=$STICK,snapshot=on"
+                -device usb-storage,bus=ehci.0,drive=stick,id=st,bootindex=0)
+    fi
 fi
 # AArch64: virt, emulated, so every wait is SCALE times as long. The stick
 # is USB storage on xhci, which every arm64 OS and WinPE drive inbox; the
@@ -202,15 +211,26 @@ finish() {   # finish VERDICT REASON
         sleep "$FALCON_CASE_LINGER"
     fi
     if [[ -S "$MON" ]]; then
-        MON_SOCK="$MON" falcon-efi/tools/rig-shot.sh screen "$OUTDIR" \
+        MON_SOCK="$MON" timeout 30 falcon-efi/tools/rig-shot.sh screen "$OUTDIR" \
             >/dev/null 2>&1 || true
         [[ -f "$OUTDIR/screen.ppm" ]] &&
             what=$(screen_kind "$OUTDIR/screen.ppm")
         rm -f "$OUTDIR/screen.ppm"
     fi
+    # A guest stuck in the host's kernel ignores SIGTERM and may ignore
+    # SIGKILL too; the verdict is written either way, and a QEMU that will
+    # not go is left to the harness's container rather than waited on.
     if [[ -n "$QPID" ]]; then
+        local i
         kill "$QPID" 2>/dev/null || true
-        wait "$QPID" 2>/dev/null || true
+        for (( i = 0; i < 30 && $(kill -0 "$QPID" 2>/dev/null; echo $?) == 0; i++ )); do
+            sleep 1
+        done
+        kill -9 "$QPID" 2>/dev/null || true
+        for (( i = 0; i < 10 && $(kill -0 "$QPID" 2>/dev/null; echo $?) == 0; i++ )); do
+            sleep 1
+        done
+        kill -0 "$QPID" 2>/dev/null || wait "$QPID" 2>/dev/null || true
         QPID=
     fi
     rm -f "$MON" "$VARS"
@@ -333,25 +353,44 @@ sleep 2
 # black on brown (falcon-core/src/tui), with a '>' in its first cell; so it
 # can be read off the raw serial and the cursor walked down until it is the
 # image.
+#
+# The selected row's tags are drawn in the bar's colours too, and the screen
+# sends only the cells that changed, so a probe filling in a tag after the
+# row was drawn leaves "[unsigned]" as the last run in those colours. Only a
+# run that starts with the '>' is the row.
 selected_row() {
     [[ -f "$SERIAL" ]] || return 0
-    # The last run in the bar's colours: the cursor move after the colours
-    # is dropped, then everything up to the next escape of any kind, which
-    # is the one the next run starts with.
+    # Each run in the bar's colours: the cursor moves after the colours are
+    # dropped, then everything up to the next escape of any kind, which is
+    # the one the next run starts with.
     printf '%s' "$(sed -e 's/\x1b\[30m\x1b\[4[36]m/\n@ROW@/g' "$SERIAL" |
-                   grep '@ROW@' | tail -n 1 |
-                   sed -e 's/.*@ROW@//' -e 's/\x1b\[[0-9;=?]*[A-Za-z]//' \
-                       -e 's/\x1b.*//' -e 's/^ *//' -e 's/^> *//' \
-                       -e 's/ *$//')"
+                   grep '@ROW@' |
+                   sed -e 's/.*@ROW@//' \
+                       -e ':a' -e 's/^\x1b\[[0-9;=?]*[A-Za-z]//' -e 'ta' \
+                       -e 's/\x1b.*//' |
+                   grep '^>' | tail -n 1 |
+                   sed -e 's/^> *//' -e 's/ *$//')"
+}
+# The image row is the one that is not a folder (its name ends in '/'), the
+# firmware-setup row or the personal OS: a long name is cut to make room for
+# its tags, so its extension is not always on screen (falcon-core/src/tui).
+image_row() {   # image_row ROW
+    local name=${1%% *}
+    [[ -n "$name" && "$name" != */ && "$name" != Reboot && "$name" != Personal ]]
 }
 # Both loaders: falcon-bios sends its menu to serial as the same ANSI
 # sequences OVMF's terminal does (falcon-bios/src/console/display.c).
 for ((i = 0; i < 8; i++)); do
     row=$(selected_row)
-    [[ "$row" == *.iso* || "$row" == *.img* ]] && break
+    image_row "$row" && break
     echo "sendkey down" | socat - UNIX-CONNECT:"$MON" >/dev/null
     sleep 1
 done
+# The key on any other row (firmware setup, /falcon) opens that row's dialog,
+# and the nudges below then boot whatever they reach.
+if ! image_row "$row"; then
+    finish ERROR "no image row selected in the menu (last: ${row:-none})"
+fi
 
 MENU_LINES=$(serial_text | wc -l)
 echo "sendkey $KEY" | socat - UNIX-CONNECT:"$MON" >/dev/null
@@ -442,6 +481,26 @@ while (( $(date +%s) - T1 < TIMEOUT )); do
 
     after=$(serial_text | tail -n +"$((MENU_LINES + 1))")
 
+    # The route the key started: its code, drawn in the title bar
+    # (falcon-core/src/tui/screen.c) by the same flush that follows the page's
+    # "booting:" line, so it is in the text before the route's first step.
+    # A chain case that started another route would report that route's
+    # result as the chainload's. No code found (a screen too narrow for it)
+    # leaves the case to its evidence.
+    if [[ "$ROUTE" == chain && -z "${route_code:-}" ]]; then
+        page=$(sed -n '/^ *booting: /,$p' <<<"$after")
+        if (( $(grep -c '\.\.\.$' <<<"$page" || true) > 0 )); then
+            route_code=$(sed -e '1d' -e '/\.\.\.$/q' <<<"$page" |
+                         grep -o -E '(^|[^A-Za-z0-9])(CHN|IMG|DIR|D3A|WIN|WXP|BSD|BLS|EFI|POS)([^A-Za-z0-9]|$)' |
+                         head -n 1 | tr -cd 'A-Z0-9' || true)
+            route_code=${route_code:-unknown}
+            case "$route_code" in
+                CHN|IMG|unknown) ;;
+                *) finish ERROR "c started the $route_code route, not the chainload" ;;
+            esac
+        fi
+    fi
+
     # The loader patching boot.wim in memory takes a moment before it hands
     # over, so the fast nudges for cdboot's prompt restart when it does.
     if [[ -z "${patched:-}" ]] &&
@@ -503,6 +562,23 @@ while (( $(date +%s) - T1 < TIMEOUT )); do
     if grep -q -E "$gave_up" <<<"$after"; then
         finish FAIL "initramfs gave up: $(grep -m1 -E "$gave_up" <<<"$after" | sed 's/^[[:space:]]*//' | cut -c1-100)"
     fi
+    # bios-usb-late: the stick taken away once WinPE is in memory, which is
+    # when its reads stop after the first 100 MiB, so that it is gone when
+    # winjump looks for it (DESIGN 6.3).
+    if [[ "$STATE_LATE" -eq 1 && -z "${unplugged:-}" ]]; then
+        late_now=$(stick_read)
+        late_now=${late_now:-0}
+        if (( late_now > 100 * 1048576 )) && [[ "$late_now" == "${late_prev:-}" ]]; then
+            late_flat=$(( ${late_flat:-0} + 1 ))
+        else
+            late_flat=0
+        fi
+        late_prev=$late_now
+        if (( late_flat >= 3 )); then
+            echo "device_del st" | socat - UNIX-CONNECT:"$MON" >/dev/null 2>&1 || true
+            unplugged=$now
+        fi
+    fi
     if [[ -z "$setup_probe" && -z "$media_base" ]] && (( now >= next_setup )); then
         next_setup=$(( now + SETUP_EVERY ))
         MON_SOCK="$MON" falcon-efi/tools/rig-shot.sh setup "$OUTDIR" \
@@ -510,6 +586,20 @@ while (( $(date +%s) - T1 < TIMEOUT )); do
         if [[ -f "$OUTDIR/setup.ppm" &&
               "$(screen_kind "$OUTDIR/setup.ppm")" == 'Windows Setup' ]]; then
             setup_probe=1
+            # The late column: Setup came up without the stick; it comes
+            # back now, and winjump's watch has a few seconds to attach the
+            # ISO before the read below.
+            if [[ "$STATE_LATE" -eq 1 ]]; then
+                [[ -n "${unplugged:-}" ]] ||
+                    finish ERROR "Setup came up before the stick was taken away"
+                sleep 15
+                echo "drive_add 0 if=none,id=stick,format=raw,file=$STICK,snapshot=on" |
+                    socat - UNIX-CONNECT:"$MON" >/dev/null 2>&1 || true
+                sleep 1
+                echo "device_add usb-storage,bus=ehci.0,drive=stick,id=st" |
+                    socat - UNIX-CONNECT:"$MON" >/dev/null 2>&1 || true
+                sleep 20
+            fi
             echo "sendkey shift-f10" | socat - UNIX-CONNECT:"$MON" >/dev/null 2>&1 || true
             sleep 5
             media_base=$(stick_read)

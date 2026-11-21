@@ -1,12 +1,12 @@
 # falcon-boot
 
-Falcon-Boot is a cross-platform USB boot loader that aims to boot as many operating systems as possible, straight from their ISOs. It currently supports hundreds of ISOs, and around 50 of the most popular operating systems make up the core corpus that gets validated on every release ([see coverage.md](docs/coverage.md)). Falcon supports BIOS (i586 and x86-64) and UEFI (AArch64 and x86-64), so it runs on most systems.
+Falcon-Boot is a cross-platform USB boot loader that aims to boot as many operating systems as possible, straight from their ISOs. Every release is tested against a corpus of 73 ISOs, and 49 of them, the most popular operating systems, make up the core tiers that have to keep booting ([see coverage.md](docs/coverage.md)). Falcon supports BIOS (i586 and x86-64) and UEFI (AArch64 and x86-64), so it runs on most systems.
 
 Copy `.iso` files onto the stick's exFAT partition from any computer, and they appear in the menu ready to boot: Linux, Windows install media, FreeBSD, Proxmox, TrueNAS, ESXi, rescue and imaging tools, and memtest86+.
 
 If you want, the stick can also carry a personal OS on an encrypted partition, which you unlock with one passphrase before it boots.
 
-Falcon also comes in a few smaller forms. You can install it on a machine's own disk as its boot loader, and Falcon-Jump is a 1.44 MB floppy that boots machines too old to boot from USB, CDs or PC Cards. Falcon-Jump is still in development.
+Falcon also comes in a few smaller forms. You can install it on a machine's own disk as its boot loader, and Falcon-Jump is a 1.44 MB floppy that boots machines too old to boot from USB, CDs or PC Cards. Falcon-Jump's PC Card boot is still experimental; everything else it does is proven the same way as the rest of Falcon.
 
 Falcon-Boot is written from the firmware up in C, with its own UEFI loader, its own BIOS loader, and its own filesystem, LUKS2 and Windows-image code.
 
@@ -113,13 +113,13 @@ While the menu is up, Falcon looks inside every image on the stick and picks the
 
 ### Measured on real media
 
-Every release is tested by booting 63 ISOs under six firmware states: Secure Boot off, Secure Boot on with Microsoft's keys, Secure Boot on with only your own keys, Secure Boot on with shim's validation off, BIOS, and BIOS on a 32-bit processor. A merge into `master` fails if any image that booted before no longer does.
+Every release is tested by booting 73 ISOs under twelve firmware setups: Secure Boot off, on with Microsoft's keys, on with only your own keys, and on with shim's validation off; BIOS on a 64-bit machine, on a 32-bit Pentium III, and on a 32-bit machine with SSE2; BIOS with the stick on USB, and with it pulled out and plugged back in while Windows Setup starts; and AArch64 with Secure Boot off, with Microsoft's keys and with your own keys. A merge into `master` fails if any image that booted before no longer does.
 
-The mainstream tier is 27 images, including Debian, Fedora, Ubuntu, Mint, openSUSE, Arch, Manjaro, CachyOS, Pop!_OS, Kali, SystemRescue, Clonezilla, GParted, and Windows 10, 11 and Server 2025. They boot every time when you press Enter on Falcon's default route, with Secure Boot off, with Secure Boot on under Microsoft's keys, and on BIOS. With Secure Boot on, the platform refuses an image Microsoft didn't sign, and that image boots once you've blessed it. The second tier, which includes Proxmox and TrueNAS, is at 100% too. `docs/coverage.md` has the full matrix, cell by cell, including what doesn't boot yet.
+The mainstream tier is 33 images, including Debian, Fedora, Ubuntu, Mint, openSUSE, Arch, Manjaro, CachyOS, Pop!_OS, Kali, SystemRescue, Clonezilla, GParted, Windows 10, 11 and Server 2025, and arm64 builds of Debian, Fedora, Ubuntu, openSUSE and Windows 11. They all boot when you press Enter on Falcon's default route, with Secure Boot off, with Secure Boot on under Microsoft's keys, on BIOS, and on AArch64. The one miss is Windows 10 x86 on the Pentium III, which doesn't have the SSE2 that Windows 8 and later need; it boots on the 32-bit machine that does. With Secure Boot on, the platform refuses an image its keys don't cover (one Microsoft didn't sign, or, with only your own keys, one Microsoft did), and that image boots once you've blessed it. Windows media can't be blessed, so it needs Microsoft's keys. The second tier, which includes Proxmox and TrueNAS, is at 100% under UEFI; its one BIOS miss is MemTest86's `.img`, because the BIOS stick doesn't boot `.img` files yet. `docs/coverage.md` has the full matrix, cell by cell, including what doesn't boot.
 
 ## Secure Boot stays on
 
-Everything Falcon starts is verified by the platform through shim, the same way a distro's own boot loader is. Media is verified against Microsoft's keys or against a key that's yours alone. Each stick makes its own key pair, you enroll its certificate once per machine, and you sign ("bless") media with it, either on the stick's own appliance or on any Linux host. Falcon itself only verifies: it never signs, and it holds no key. `docs/DESIGN.md` Section 7 describes the model in full.
+Everything Falcon starts is verified by the platform through shim, the same way a distro's own boot loader is. Media is verified against Microsoft's keys or against a key that's yours alone. Each stick makes its own key pair, you enroll its certificate once per machine, and you sign ("bless") media with it, either on the stick's own appliance or on any Linux host. Falcon's loader only verifies: it never signs, and it holds no key. The stick's private key lives encrypted on its shelf, where only the signing appliance and the sign tool read it. `docs/DESIGN.md` Section 7 describes the model in full.
 
 ## How it compares with Ventoy
 
@@ -177,7 +177,7 @@ make run             # the test stick under QEMU/OVMF with a display window
 
 The rigs (`make test-stick`, `test-core`, `test-station*`, `test-tpm-rig`, `test-jump`, `test-bios-img` and the rest) are listed in Manual Section 13. The corpus runs in the same container, through `tools/coverage/harness.sh` with no command, and that's how the measurements in `docs/coverage.md` are made.
 
-The pipeline (`.gitlab-ci.yml`) runs every merge request through the tests (with JUnit reports), `make analyze`, the coverage gate and the build. A merge request into `master` is a release shipping, so it also runs the rigs listed in `.gitlab-ci.yml` and the corpus under every state, and it fails if any scorecard cell that passes on `master` no longer does (`tools/coverage/scorecard-diff.py`). `test-devlink` isn't one of those rigs, because DevLink is a separate tool outside the release.
+The pipeline (`.gitlab-ci.yml`) runs every merge request through the tests (with JUnit reports), `make analyze`, the coverage gate and the build. A merge request into `master` is a release shipping, so it also runs the rigs listed in `.gitlab-ci.yml` and the corpus under every state, and it fails if any scorecard cell that passes on `master` no longer does (`tools/coverage/scorecard-diff.py`), unless `tools/coverage/scorecard-accept.tsv` lists that cell with a reason for the merge request's reviewer. `test-devlink` isn't one of those rigs, because DevLink is a separate tool outside the release.
 
 `make install` builds `falcon-boot-mkstick` and `falcon-boot-sign` and copies them into `/usr/local/bin`, and it honors `PREFIX` and `DESTDIR`. `make uninstall` removes them.
 

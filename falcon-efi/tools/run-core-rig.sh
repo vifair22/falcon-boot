@@ -116,6 +116,22 @@
 #                  then the station boots its UKI under each firmware
 #   update-refuse  `mkstick update` on a blank disk: refused, nothing
 #                  written
+#   update-appliance-uefi-sb
+#                  stick-a with an old appliance on p3 (the unsigned
+#                  stand-in as /uki/appliance-uki.efi): `mkstick update
+#                  --appliance --replace-shim` signs the new one with the
+#                  MOK beside it, keeps the old as appliance-uki-prev.efi,
+#                  writes shim and MokManager with backups; a second run
+#                  leaves the appliance; the stick boots through the shim
+#                  it wrote under Secure Boot
+#   release-stick-uefi-sb, release-stick-bios
+#                  not in the default list: tools/release/prove.sh runs them
+#                  with FALCON_RELEASE_MKSTICK naming the release's mkstick,
+#                  installed from its tarball. It makes a stick with the
+#                  rig's MOK (`create --key --cert`) and no path option, so
+#                  the loader, shim, appliance and stages all come from the
+#                  release's data directory; the stick's library ISO is on
+#                  the menu under Secure Boot, and under SeaBIOS
 #   hibernated-uefi, hibernated-bios
 #                  the station disk as a hibernated OS leaves it: its shelf
 #                  mounted read-write on this host, personal.efi copied to
@@ -141,6 +157,10 @@
 #   no-p4-uefi, no-p4-bios
 #                  a stick `mkstick create --no-p4` made (p1 to p3): judged
 #                  as uefi-stick, the personal OS off its shelf
+#   p3-plain-uefi, p3-plain-bios
+#                  a stick `mkstick create --p3-plain` made: its row is
+#                  Personal OS (plaintext shelf), and Enter on it starts
+#                  the shelf's UKI with no passphrase prompt
 #   no-p3-uefi     a stick `mkstick create --no-p3` made (p1 and p2): no
 #                  Personal OS row, and payload-test.iso boots off its library
 #   interactive-uefi, interactive-bios
@@ -356,6 +376,9 @@ fs_stick() {    # fs_stick NAME P2_FS P3_FS [no-p4|no-p3|interactive]
     case ${4:-} in
     interactive) shelf=() ;;
     no-p3) shelf=(--no-p3 --key-out "$R/keys-$1") ;;
+    p3-plain) shelf=(--p3-plain --key-out "$R/keys-$1" --p3-size 320M
+                     --p4-size rest --p3-fs "$3" --passphrase-file "$R/pass"
+                     --uki build/test/fixture-uki.efi) ;;
     no-p4) shelf=(--no-p4 --p3-size 320M --p3-fs "$3"
                   --passphrase-file "$R/pass" --uki build/test/fixture-uki.efi) ;;
     *)     shelf=(--p3-size 320M --p4-size rest --p3-fs "$3"
@@ -438,6 +461,32 @@ fs_case() {
     fi
     stick_case "$1" "$2" "$(cat "$R/stick-$3.id")" "$3.iso" "" "" \
         "$R/stick-$3.img:boot"
+}
+
+# fs_plain CASE FIRMWARE: the --p3-plain stick's row, and its UKI started
+# with no prompt.
+fs_plain() {
+    local why=
+    if ! fs_stick p3plain exfat ext4 p3-plain; then
+        result "$1" 0 "the p3plain stick did not build ($R/stick-p3plain.build)"
+        return
+    fi
+    boot "$2" "$R/stick-p3plain.img:boot"
+    wait_for "Personal OS (plaintext shelf)" 90 ||
+        why="no Personal OS (plaintext shelf) row"
+    if [[ -z "$why" ]]; then
+        sleep 1
+        mon "sendkey ret"
+        wait_for "FALCON-UKI-INIT" 90 || why="the shelf's UKI did not start"
+        has "passphrase for the encrypted partition" &&
+            why="${why:-a plaintext shelf asked for a passphrase}"
+    fi
+    halt
+    if [[ -z "$why" ]]; then
+        result "$1" 1 "plaintext shelf row; its UKI started with no prompt"
+    else
+        result "$1" 0 "$why"
+    fi
 }
 
 # fs_iso CASE NAME P2_FS P3_FS [LAYOUT]: payload-test.iso off that stick's
@@ -1141,6 +1190,160 @@ case_update_station() { # case_update_station CASE FIRMWARE
     fi
     if [[ -z "$why" ]]; then
         result "$1" 1 "aged station updated from its shelf's MOK, both halves; the prompt came up"
+    else
+        result "$1" 0 "$why"
+    fi
+}
+
+# p3's /uki, read through a mapping of the image's shelf: FILE copied to
+# OUT, or nothing when it is not there.
+shelf_get() { # shelf_get IMG SHELF-PART FILE OUT
+    local got=0
+    LOOP=$(sudo losetup -f --show -P "$1")
+    MAPPER=falcon-core-rig-app
+    printf '%s' "$PASS" | sudo cryptsetup open "${LOOP}p$2" "$MAPPER" -
+    MNT=$(mktemp -d)
+    sudo mount -o ro "/dev/mapper/$MAPPER" "$MNT"
+    rm -f "$4"
+    if sudo test -f "$MNT/uki/$3"; then
+        sudo cat "$MNT/uki/$3" > "$4"
+        got=1
+    fi
+    sudo umount "$MNT"
+    rmdir "$MNT"
+    MNT=
+    sudo cryptsetup close "$MAPPER"
+    MAPPER=
+    sudo losetup -d "$LOOP"
+    LOOP=
+    (( got ))
+}
+
+# A file put on p3's /uki.
+shelf_put() { # shelf_put IMG SHELF-PART SRC NAME
+    LOOP=$(sudo losetup -f --show -P "$1")
+    MAPPER=falcon-core-rig-app
+    printf '%s' "$PASS" | sudo cryptsetup open "${LOOP}p$2" "$MAPPER" -
+    MNT=$(mktemp -d)
+    sudo mount "/dev/mapper/$MAPPER" "$MNT"
+    sudo install -m 0644 "$3" "$MNT/uki/$4"
+    sudo umount "$MNT"
+    rmdir "$MNT"
+    MNT=
+    sudo cryptsetup close "$MAPPER"
+    MAPPER=
+    sudo losetup -d "$LOOP"
+    LOOP=
+}
+
+case_update_appliance() { # case_update_appliance CASE FIRMWARE
+    local img=$R/stick-app.img why= new=build/bin/falcon-boot.efi esp
+    cp --sparse=always "$R/stick-a.img" "$img"
+    key_onto "$img" 3
+    shelf_put "$img" 3 build/test/standin.efi appliance-uki.efi
+    rm -rf "$R/upd-backup"
+    mkdir -p "$R/upd-backup"
+    ( umask 077; printf '%s' "$PASS" > "$R/pass" )
+    "$MKSTICK" update "$img" --from build/bin --passphrase-file "$R/pass" \
+        --appliance "$new" --appliance-aa64 /nonexistent-but-unused \
+        --backup-dir "$R/upd-backup" --yes >"$R/$1-update.log" 2>&1 &&
+        why="an --appliance-aa64 that is not there was not refused"
+    [[ -z "$why" ]] && { "$MKSTICK" update "$img" --from build/bin \
+        --passphrase-file "$R/pass" --appliance "$new" \
+        --replace-shim build/shim/bins --backup-dir "$R/upd-backup" --yes \
+        >"$R/$1-update.log" 2>&1 ||
+        why="mkstick update failed: $(tail -1 "$R/$1-update.log")"; }
+    if [[ -z "$why" ]]; then
+        if ! shelf_get "$img" 3 appliance-uki.efi "$R/app-new.efi"; then
+            why="the appliance is gone from p3"
+        elif ! sbverify --cert build/mok-test/falcon-test-mok.crt \
+                "$R/app-new.efi" >/dev/null 2>&1; then
+            why="the new appliance is not signed by the MOK"
+        elif cmp -s "$R/app-new.efi" build/test/standin.efi; then
+            why="the appliance is still the old one"
+        elif ! shelf_get "$img" 3 appliance-uki-prev.efi "$R/app-prev.efi" ||
+             ! cmp -s "$R/app-prev.efi" build/test/standin.efi; then
+            why="the old appliance was not kept as appliance-uki-prev.efi"
+        fi
+    fi
+    if [[ -z "$why" ]]; then
+        esp=$(part_start "$img" 1)
+        rm -f "$R/upd-shim.efi"
+        mcopy -n -i "$img@@$(( esp * 512 ))" ::/EFI/BOOT/BOOTX64.EFI "$R/upd-shim.efi"
+        cmp -s "$R/upd-shim.efi" build/shim/bins/fedora-16.1-shimx64.efi ||
+            why="p1's shim is not the one --replace-shim named"
+        ls "$R"/upd-backup/*-shim-*.efi >/dev/null 2>&1 &&
+            ls "$R"/upd-backup/*-shim-mm-*.efi >/dev/null 2>&1 ||
+            why="${why:-no backup of the old shim and MokManager}"
+    fi
+    # Again: the appliance is the release's now, and the rollback stays.
+    if [[ -z "$why" ]]; then
+        "$MKSTICK" update "$img" --from build/bin --passphrase-file "$R/pass" \
+            --appliance "$new" --backup-dir "$R/upd-backup" --yes \
+            >"$R/$1-again.log" 2>&1 ||
+            why="the second update failed: $(tail -1 "$R/$1-again.log")"
+        [[ -z "$why" ]] && { grep -q "is the release's already" "$R/$1-again.log" ||
+            why="the second update did not see the appliance as current"; }
+        [[ -z "$why" ]] && { shelf_get "$img" 3 appliance-uki-prev.efi "$R/app-prev.efi" &&
+            cmp -s "$R/app-prev.efi" build/test/standin.efi ||
+            why="the second update touched the rollback"; }
+    fi
+    rm -f "$R/pass"
+    if [[ -z "$why" ]]; then
+        boot "$2" "$img:boot"
+        wait_for "esc back" 90 || why="the menu did not come up through the new shim"
+        halt
+    fi
+    if [[ -z "$why" ]]; then
+        result "$1" 1 "appliance replaced with a rollback, shim and MokManager replaced with backups; the stick boots"
+    else
+        result "$1" 0 "$why"
+    fi
+}
+
+# The release's stick (tools/release/prove.sh): made once by the mkstick
+# FALCON_RELEASE_MKSTICK names, with no option that names a file of the
+# build, so everything comes from its data directory.
+release_stick() {
+    local img=$R/stick-release.img log=$R/stick-release.build p2
+    [[ -f "$img" ]] && return 0
+    truncate -s 2G "$img"
+    ( umask 077; printf '%s' "$PASS" > "$R/pass" )
+    attach "$img"
+    # shellcheck disable=SC2024  # the log is ours, not root's
+    sudo "$FALCON_RELEASE_MKSTICK" --quiet create "$LOOP" --force \
+        --p1-size 300M --iso-size 128M --p3-size 320M --p4-size rest \
+        --passphrase-file "$R/pass" --uki build/test/fixture-uki.efi \
+        --key build/mok-test/falcon-test-mok.key \
+        --cert build/mok-test/falcon-test-mok.crt >"$log" 2>&1 ||
+        { rm -f "$R/pass" "$img"; detach; return 1; }
+    rm -f "$R/pass"
+    # shellcheck disable=SC2024
+    sudo "$FALCON_RELEASE_MKSTICK" --quiet bios --reserve --no-backup "$LOOP" \
+        >>"$log" 2>&1 || { rm -f "$img"; detach; return 1; }
+    p2=$(sudo "$FALCON_RELEASE_MKSTICK" ident "$LOOP" |
+         awk -F '\t' '$2 == "library" { print $1 }')
+    [[ -n "$p2" ]] || { rm -f "$img"; detach; return 1; }
+    mount_part "${LOOP}p$p2"
+    cp build/test-payload.iso "$MNT/payload-test.iso"
+    umount_part
+    detach
+}
+
+case_release_stick() { # case_release_stick CASE FIRMWARE
+    local why=
+    [[ -n "${FALCON_RELEASE_MKSTICK:-}" ]] ||
+        why="FALCON_RELEASE_MKSTICK is not set (tools/release/prove.sh sets it)"
+    [[ -z "$why" ]] && { release_stick ||
+        why="the release's mkstick did not make a stick ($R/stick-release.build)"; }
+    if [[ -z "$why" ]]; then
+        boot "$2" "$R/stick-release.img:boot"
+        wait_for payload-test.iso 120 ||
+            why="the menu never listed the library's ISO"
+        halt
+    fi
+    if [[ -z "$why" ]]; then
+        result "$1" 1 "the release's mkstick made a stick from its data directory; its menu is up"
     else
         result "$1" 0 "$why"
     fi
@@ -1871,11 +2074,13 @@ CASES=("$@")
            fs-p2-fat-iso-uefi fs-p3-btrfs-uefi fs-p3-btrfs-bios
            fs-p3-xfs-uefi fs-p3-xfs-bios fs-p3-xfs-dirty-uefi
            fs-p3-xfs-dirty-bios no-p4-uefi no-p4-bios no-p3-uefi
+           p3-plain-uefi p3-plain-bios
            interactive-uefi interactive-bios
            relaunch-uefi relaunch-uefi-sb probe-keys-uefi probe-keys-bios
            update-stick-uefi-sb update-stick-bios update-station-uefi-sb
            update-station-bios
-           update-refuse timing-uefi timing-stall-uefi lanes-uefi
+           update-refuse update-appliance-uefi-sb
+           timing-uefi timing-stall-uefi lanes-uefi
            lanes-smt-uefi lanes-alone-uefi lanes-cheap-uefi lanes-bios
            lanes-smt-bios lanes-alone-bios lanes-cheap-bios)
 
@@ -1920,6 +2125,9 @@ for c in "${CASES[@]}"; do
     update-station-uefi-sb) case_update_station "$c" uefi-sb ;;
     update-station-bios)    case_update_station "$c" bios ;;
     update-refuse)          case_update_refuse "$c" ;;
+    update-appliance-uefi-sb) case_update_appliance "$c" uefi-sb ;;
+    release-stick-uefi-sb)  case_release_stick "$c" uefi-sb ;;
+    release-stick-bios)     case_release_stick "$c" bios ;;
     relaunch-uefi)   case_relaunch "$c" uefi ;;
     relaunch-uefi-sb) case_relaunch "$c" uefi-sb ;;
     probe-keys-uefi) case_probe_keys "$c" uefi ;;
@@ -1936,6 +2144,8 @@ for c in "${CASES[@]}"; do
     no-p4-uefi|no-p4-bios)
         fs_case "$c" "${c##*-}" no-p4 exfat ext4 no-p4 ;;
     no-p3-uefi) fs_iso "$c" no-p3 exfat ext4 no-p3 ;;
+    p3-plain-uefi) fs_plain "$c" uefi ;;
+    p3-plain-bios) fs_plain "$c" bios ;;
     interactive-uefi|interactive-bios)
         fs_case "$c" "${c##*-}" interactive exfat ext4 interactive ;;
     fs-p3-xfs-dirty-uefi|fs-p3-xfs-dirty-bios)
