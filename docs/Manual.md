@@ -113,8 +113,8 @@ refused (Section 1.4) is yellow, and selected, a brown bar.
 | Enter | boot the row, open the folder, go up on `..` |
 | `c` | an `.iso` or `.img` row: boot the medium's own loader (`CHN`; `IMG` for a `.img` on UEFI). Any other row: as Enter |
 | `d` | as Enter; on a blessed row, the ISO's default route without the blessing |
-| `b` | UEFI. An image row: bless it. Any other row: as Enter |
-| `a` | UEFI. Bless every image on the stick that can be blessed and is not, from any row |
+| `b` | UEFI. An `.iso` row: bless it. An `.img` or `.efi` row: says only an `.iso` is blessed. Any other row: as Enter |
+| `a` | UEFI. Bless every `.iso` on the stick that can be blessed and is not, from any row |
 | Escape | in a folder, go up one; at the root, leave the menu (Section 1.6) |
 
 On a blessed row Enter boots the blessing; `c` and `d` boot the ISO as if it
@@ -354,7 +354,7 @@ rather than `BLS`.
 | `POS` | personal OS: a UKI from p3, unwrapped and its kernel started | the personal OS row |
 | `DIR` | direct kernel boot, falcon-hook of the kernel's width appended | Enter or `d` on a Linux ISO |
 | `WIN` | Windows install media, boot.wim patched, the tail served from extended memory | Enter or `d` on a Windows ISO with a boot.wim (Vista and later) |
-| `WXP` | Windows 2000/XP text-mode setup: txtsetup.sif edited in memory to load a virtual-CD driver, then the ISO's own loader off the resident virtual CD | Enter or `d` on Windows 2000/XP media |
+| `WXP` | Windows XP text-mode setup: txtsetup.sif edited in memory to load a virtual-CD driver, then the ISO's own loader off the resident virtual CD | Enter or `d` on Windows 2000/XP media |
 | `BSD` | a BSD medium served as its own memory disk | Enter or `d` on a BSD ISO |
 | `CHN` | the ISO's own bootloader off the resident virtual CD | `c` on an ISO, or a fallback |
 
@@ -392,7 +392,7 @@ A processor older than i586 stops before the menu, on screen and serial:
 | UEFI | `WIN` | `CHN` | Windows media with nothing to patch |
 | UEFI | `BSD` | `CHN` | the medium is not one the memory-disk route applies to |
 | BIOS | `WIN` | `WXP` | Windows media with no boot.wim to patch |
-| BIOS | `WXP` | `CHN` | not Windows 2000/XP media (no `i386/txtsetup.sif`) |
+| BIOS | `WXP` | `CHN` | not Windows XP media (no `i386/txtsetup.sif`) |
 | BIOS | `BSD` | `DIR` | the medium is not one the memory-disk route applies to |
 | BIOS | `DIR` | `CHN` | no boot entry in the ISO's configuration the loader can take, or its kernel is not a Linux kernel the loader can start (DOS, BSD, anything else) |
 
@@ -704,6 +704,10 @@ A blessed EFI shell starts with Secure Boot on, but every program started
 from it is refused with `The image is not an application.` (shim's loader,
 `docs/DESIGN.md` Section 7.6). Use the shell with Secure Boot off.
 
+ESXi needs Secure Boot off, or validation off, where `c` fails on ESXi 8. It
+cannot be blessed: it has no Linux kernel to wrap, so `Bless the media` on
+its refused page does not apply.
+
 ## 4. Blessing
 
 Blessing signs an ISO's boot with the stick's MOK so it boots with Secure
@@ -729,8 +733,8 @@ On the UEFI loader:
 
 | key | blesses |
 |---|---|
-| `b` | the image row it is pressed on; on any other row it acts as Enter |
-| `a` | every image on p2 not freshly blessed, from any row |
+| `b` | the `.iso` row it is pressed on; on an `.img` or `.efi` row it says only an `.iso` is blessed; on any other row it acts as Enter |
+| `a` | every `.iso` on p2 not freshly blessed, from any row |
 
 Neither takes a Windows ISO, an image tagged `{BIOS ONLY}`, or one already
 blessed. The loader reads the images first (a `reading N images` step when
@@ -761,7 +765,7 @@ Nothing to bless is one of:
 
 | page | when |
 |---|---|
-| `Nothing new to bless.` | `a`, and every image is blessed or not blessable |
+| `Nothing new to bless.` | `a`, and every `.iso` is blessed or not blessable |
 | `This image is already blessed.` | `b` on a blessed row |
 | `This image boots only on a BIOS machine, where it needs no blessing.` | `b` on a `{BIOS ONLY}` row |
 | `Only a Linux or other non-Windows .iso is blessed. Windows media boots as it is: select it and press enter.` | `b` on Windows media, or anything else not blessable |
@@ -943,9 +947,12 @@ build reads them from `build/appliance/`. Each one the stick has a loader
 for goes on an encrypted p3; `--appliance` and `--appliance-aa64` name
 others, and `--no-appliance` leaves them off.
 
-On an existing stick, sign it with the stick's MOK (Section 11.1) and copy
-it into p3's `/uki` (5.4). The loader takes a UKI as the appliance by its
-name: it must start with `appliance`, in any case.
+On an existing stick, `update` (10.7) replaces each appliance p3 holds
+with the release's, signed with the stick's MOK, and keeps the old one as
+`appliance-uki-prev.efi`. An appliance from elsewhere is signed with the
+stick's MOK (Section 11.1) and copied into p3's `/uki` (5.4). The loader
+takes a UKI as the appliance by its name: it must start with `appliance`,
+in any case.
 
 ### 4.4 falcon-boot-sign
 
@@ -1300,10 +1307,11 @@ with the last one's rate:
 
 The milliseconds are the firmware's alone. A boot rate far under what the
 stick does in Linux, or a `startup` that takes tens of milliseconds a call
-for a few KiB each, is the firmware's USB driver, not the stick: the same
-stick on another machine shows the difference. The line above is an ASUS
-B550's AMI firmware with a Kingston DataTraveler Max, which costs about
-70 ms for every 64 KiB.
+for a few KiB each, is the firmware's USB driver with that stick: try another
+stick on the same port. The line above is an ASUS B550's AMI firmware with a
+Kingston DataTraveler Max, which costs about 70 ms for every 64 KiB. That stick
+is slow through firmware on every machine it has been tried on, at 0.24 MB/s
+on a ThinkPad T430's Lenovo firmware, where a Corsair Voyager GTX is fine.
 
 Booted from a route that is not a UKI (an ISO, Windows, memtest86+), the
 exec time and the wait are not written, and systemd-analyze shows neither
@@ -1352,17 +1360,28 @@ key is logged and ignored. The file is read when WinPE attaches
 the ISO itself; media whose WinPE needs falcon-vdisk (6.2) does not read it.
 What was applied is in the log, as `options:` lines.
 
-### 6.2 Windows 2000, XP and older WinPE
+### 6.2 Windows XP and older WinPE
 
 **Windows Vista and 7.** Their WinPE cannot attach an ISO. falcon-winjump
 loads falcon-vdisk, a driver that serves the ISO as a CD-ROM from the
-stick's disk, and Setup finds its files there. The driver loads in 32-bit
-WinPE.
+stick's disk, and Setup finds its files there.
 
-**Windows 2000 and XP** (BIOS loader only). The media has no `boot.wim`, so
+Setup can start before WinPE has the stick. If it then says `A required CD/DVD
+drive device driver is missing`, cancel the dialog, wait a few seconds and
+press Install now again.
+
+**Windows XP** (BIOS loader only). The media has no `boot.wim`, so
 `WIN` falls through to `WXP`: the loader adds falcon-vdisk to text-mode
 Setup's driver list (`txtsetup.sif`) on the served CD, and the driver reads
-the ISO from the stick. The page reads:
+the ISO from the stick. Keep the stick plugged in until Setup has finished its
+graphical phase and you are at the desktop or the logon screen. Setup installs
+the driver with Windows, where it serves the ISO until Setup is done and then
+turns itself off, so the installed system boots without the stick. While Setup
+runs, the ISO has a drive letter after `C:`. A disabled `_FALCON.SYS` stays in
+`system32\drivers`.
+
+Windows 2000 install media is refused. An installed Windows 2000 boots from its
+disk as any other system does. The page reads:
 
     booting Windows setup with the virtual-CD driver injected
 
@@ -1370,11 +1389,12 @@ A failure is `Windows setup failed while <stage>`, with one of:
 
     this machine has too little memory above 64 MB to inject the driver.
     there is not enough memory to inject the driver.
+    Windows 2000 install media is not supported.
     txtsetup.sif is not one this loader can edit.
     the ISO's i386 directory has no room for the driver's record.
     this ISO's i386 layout is one this loader does not edit.
 
-Media that is not 2000/XP text-mode setup falls through to `CHN`.
+Media that is not XP text-mode setup falls through to `CHN`.
 
 ## 7. The station
 
@@ -1400,7 +1420,23 @@ station shows once it is there. `/dev/X` is the machine's disk.
 
 ### 7.2 Free space
 
-The installer resizes nothing. A BIOS station needs a partition of its own,
+The installer resizes and reformats nothing. On a disk with an ESP, the BIOS
+station goes in the ESP's reserved sectors, as on a stick, and takes no other
+space. A normal ESP has 32 reserved sectors and the station needs 2080, and
+FAT cannot grow them in place. Format the ESP with them, ideally before
+anything is on it:
+
+```sh
+mount /dev/X1 /mnt && cp -a /mnt ~/esp.bak && umount /mnt
+mkfs.fat -F 32 -R 2080 /dev/X1
+mount /dev/X1 /mnt && cp -a ~/esp.bak/. /mnt/ && umount /mnt
+```
+
+Formatting gives the ESP a new volume serial, and an ESP that held a station
+loses its record, so a station on it is installed again. `falcon-boot-mkstick
+ident --reserved-sectors --stage3 <file>` prints the count for a given stage 3.
+
+On a disk with no ESP, a BIOS station needs a partition of its own,
 64 MiB by default and 40 MiB at least (288 and 272 MiB on a disk of
 4096-byte sectors), in space no partition holds, and on MBR a free primary
 slot; it refuses and says how much it needs when there is none. On a disk
@@ -1413,7 +1449,8 @@ echo '63,<new size in sectors>,7,*' | sfdisk -N 1 /dev/X
 ```
 
 Windows runs chkdsk once on its next boot. A UEFI station needs no new
-partition: it goes into the machine's ESP, which must not be mounted.
+partition: it goes into the machine's ESP, which must not be mounted, and any
+ESP will do.
 
 ### 7.3 Install
 
@@ -1422,14 +1459,26 @@ falcon-boot-mkstick station install /dev/X --dry-run
 falcon-boot-mkstick station install /dev/X --backup station.bak
 ```
 
-The dry run prints the plan: where the station partition goes, the stage
+The dry run prints the plan: where the BIOS station goes, the stage
 sectors, the `STATION.INI` it will write and any disk signature it will
-give. Both firmwares are installed where the disk allows it; `--bios` or
+give. Both firmwares are installed where the disk allows it, so an ESP without
+the reserved sectors gets UEFI alone and the plan says why; `--bios` or
 `--uefi` asks for one. `--shelf` names the shelf the station boots Linux
 from, which is stamped with the station's install ID. Keep the backup file
 off the disk it describes. The full option list, what is written where and
 every refusal are under `falcon-boot-mkstick station` in the mkstick
 reference.
+
+To add the other firmware to a station that has one, name it:
+
+```sh
+falcon-boot-mkstick station install /dev/X --bios --dry-run
+falcon-boot-mkstick station install /dev/X --bios --backup station-bios.bak
+```
+
+The install ID and the shelf stay as they are. If `[totp]` seals PCR 5 and the
+add creates the `FALCON-BIOS` partition, it changes what PCR 5 measures: boot
+the UEFI station and run `station totp reseal`, as the install says.
 
 The installer writes `STATION.INI` from what it finds on the machine's
 disks: the first Windows or DOS is the default (else the first UKI on the
@@ -1547,7 +1596,9 @@ advice:
 With no row at all the station leaves for the firmware at once, adding
 `note: no personal OS shelf and no other boot entry was found.`
 
-**BIOS.** `STATION.INI` is read from the station partition's root. The
+**BIOS.** `STATION.INI` is read from the station partition's root, or on
+an ESP from its root, and when there is none there from the UEFI half's
+`\EFI\falcon\STATION.INI` (Section 8). The
 rows, in the order found: each encrypted shelf carrying the station's
 install ID as `Personal OS (encrypted)`, and each plaintext shelf's UKIs;
 each primary partition of an MBR disk whose boot sector names a known
@@ -1640,6 +1691,7 @@ The UEFI station can show a six-digit TOTP code, released by the
 machine's TPM (2.0 or 1.2) only while the firmware, its settings and the
 boot chain are what they were at enrollment. Compare it with an
 authenticator before typing a passphrase (`docs/DESIGN.md` Section 12.15).
+The BIOS station has no TOTP check.
 The code is a label; the station boots the same either way.
 
 Enroll from a system the station started, on the station's machine:
@@ -1717,7 +1769,7 @@ falcon-boot-mkstick station install /dev/X --bios --legacy \
 
 `--legacy` takes the station-legacy stage 3 and copies `ATA.MOD`,
 `EHCI.MOD`, `UHCI.MOD`, `OHCI.MOD` and `PCC.MOD` from `--mods` (default
-`build/bin/mod`) into the station partition, printing `warning: no <NAME>.MOD in
+`build/bin/mod`, `/usr/lib/falcon-boot/bin/mod` in a release) into the station partition, printing `warning: no <NAME>.MOD in
 <dir>; not copied` for one that is missing. Each `--uki` goes into the
 station partition's `/uki`.
 
@@ -1726,7 +1778,7 @@ It adds, after the partition and disk rows and in jump's order:
 | row | name | there when |
 |---|---|---|
 | `CD drive` | `cd` | `ATA.MOD` is in the station partition and an IDE controller is on the PCI bus |
-| `CF card (PC Card)` | `cf` | `PCC.MOD` is there and a CardBus bridge is on the bus |
+| `CF card (PC Card)`, experimental (Section 9) | `cf` | `PCC.MOD` is there and a CardBus bridge is on the bus |
 | `USB stick` | `usb` | `EHCI.MOD`, `UHCI.MOD` or `OHCI.MOD` is there and its controller is on the bus |
 | one per UKI in `/uki` | `uki-<stem>` | always; labelled by its `.osrel` name, booted as `POS` with no prompt |
 
@@ -1735,7 +1787,8 @@ station's, with the route's code as the word: `CDR failed while <stage>`.
 `STATION.INI` relabels, hides, orders and names these rows as it does any
 found row (Section 8).
 
-**DevLink recovery** is a UKI for `/uki`, built by `make devlink-uki`
+**DevLink recovery** is optional: devlink-rescue is a separate tool, outside
+the release. It is a UKI for `/uki`, built by `make devlink-uki`
 into `build/devlink/devlink-recovery.efi` from devlink-rescue's kernel and
 initrd (`DEVLINK_IMAGES=<dir>` names another build's images; default
 `~/git/home/devlink-rescue/build/classic/images`). Its row reads `DevLink
@@ -1750,8 +1803,7 @@ releases jump's resident before it hands over.
 Two ways, neither a reinstall (`docs/DESIGN.md` Section 12.14). From Linux
 beside a build, `falcon-boot-mkstick update /dev/X` brings both halves of a
 station to the build (Section 10.7). For a BIOS
-station on a machine with nothing but DevLink recovery, use a station
-bundle.
+station on a machine with no build, use a station bundle.
 
 ```sh
 tools/coverage/harness.sh make station-bundle [MEMTEST=<memtest86+>]
@@ -1774,7 +1826,7 @@ station-bundle` refuses one. The tarball holds one directory,
 | `VERSION`, `MANIFEST` | the version, and every file's SHA-256 |
 
 On the machine it needs `sh`, `tar`, `sha256sum` and mtools. From DevLink
-recovery:
+recovery, where it is installed (7.7):
 
     devlink put falcon-station-<version>.tar.gz /tmp/ --force
     devlink exec 'cd /tmp && gunzip -c falcon-station-<version>.tar.gz |
@@ -1815,8 +1867,17 @@ which the machine being updated does not hold.
 
 The station's configuration (`docs/DESIGN.md` Section 12.7):
 `\EFI\falcon\STATION.INI` on the station's ESP for UEFI, `STATION.INI` in
-the station partition's root for BIOS. Optional; at most 16 KB. The
-installer writes one, and `station status` parses it as the loaders do.
+the station partition's root, or the ESP's, for BIOS. Optional; at most
+16 KB. The installer writes one for each half, and `station status` parses
+each as the loaders do.
+
+A dual-mode station keeps one file by deleting the one at the ESP's root:
+a BIOS station on an ESP with no `STATION.INI` there reads
+`\EFI\falcon\STATION.INI`, and `station status` says so. Only one file is
+read, never both. In that file a section only the UEFI half can boot (`efi`
+or `method` with nothing else) is left out on BIOS, and a `default` naming
+a row the BIOS half does not have gives it no default and no countdown,
+said once before its menu. Error lines name the file read.
 
     [general]
     default = win2k          ; a section name, or a found row's name
@@ -1995,7 +2056,8 @@ falcon jump (`docs/DESIGN.md` Section 13) is a 1.44 MB boot floppy for an
 old BIOS machine: it boots the machine's disks, memtest86+, and, through
 drivers read off the floppy, the disc in an IDE CD drive, a falcon stick on
 USB and a CompactFlash card in a PC Card slot. It is one image for every
-i586 or later processor.
+i586 or later processor. The PC Card route (`PCC`, station-legacy's too) is
+experimental and outside the compatibility promise.
 
 ### 9.1 Making the floppy
 
@@ -2071,7 +2133,7 @@ The menu lists, in this order:
 |---|---|---|---|
 | `Disk 0x80`, `Disk 0x81`, ... | `MBR` | the disk's LBA 0 at 0x7C00 with DL naming that disk; nothing resident but the USB keyboards, when a `USB` route left them up | the BIOS counts the disk and its LBA 0 carries the boot signature |
 | `CD drive` | `CDR` | the disc in the first drive on the IDE channels that has one, through `ATA.MOD`: each PCI IDE controller's channels, in native or compatibility mode | the floppy holds `ATA.MOD` and an IDE controller is on the PCI bus |
-| `CF card (PC Card)` | `PCC` | the first CompactFlash card in a PC Card slot, through `PCC.MOD`: its own MBR, whatever is on it; a falcon card as the next BIOS disk, any other as drive 0x80 behind the drive swap | the floppy holds `PCC.MOD` and a CardBus bridge is on the bus |
+| `CF card (PC Card)` | `PCC` | experimental: the first CompactFlash card in a PC Card slot, through `PCC.MOD`: its own MBR, whatever is on it; a falcon card as the next BIOS disk, any other as drive 0x80 behind the drive swap | the floppy holds `PCC.MOD` and a CardBus bridge is on the bus |
 | `USB stick` | `USB` | the first falcon stick (a partition carrying a `boot` record) on a root port of any controller, or behind up to two hubs on one, through `EHCI.MOD`, `UHCI.MOD` and `OHCI.MOD`, as the next BIOS disk; the stick's own stages take it from there | the floppy holds a USB driver and its controller is on the bus |
 | `Memory test (memtest86+)` | `MEM` | `MEMTEST.BIN`, started through the x86 boot protocol | the floppy holds `MEMTEST.BIN` |
 
@@ -2108,7 +2170,7 @@ starts next that reads the keyboard through the BIOS (a disk, a CD, a CF
 card). Memory test and Escape let it go, as does station-legacy when it
 starts a system on another disk; after that only a PS/2 keyboard answers
 until a reset.
-A card or stick with no falcon record on it (DOS, Windows 9x, any other
+A card with no falcon record on it (DOS, Windows 9x, any other
 system's MBR) boots as drive C: (0x80), and for that boot the machine's own
 first disk is 0x81; a falcon card or stick boots as the disk after the
 machine's own, and the numbers stay as they are. DOS on the card reads it
@@ -2579,9 +2641,9 @@ ESP's and the shelf's.
 
 | option | default | what it does |
 |---|---|---|
-| `--bios`, `--uefi` | both, where the disk allows | which station to install |
+| `--bios`, `--uefi` | both, where the disk allows | which station to install; on a station with one half, the one to add |
 | `--arch` | this machine's | the machine the station boots: `x64`, or `aa64`, whose station is UEFI only and whose names are `falconaa64.efi`, `BOOTAA64.EFI` and `shimaa64.efi`; `--bios` and `--legacy` are refused with it |
-| `--size` | 64 (288 on a 4Kn disk) | the station partition's size in MiB, at least 40 (272 on a 4Kn disk), at most 4096 |
+| `--size` | 64 (288 on a 4Kn disk) | the station partition's size in MiB, at least 40 (272 on a 4Kn disk), at most 4096; refused on a disk with an ESP, which has no station partition |
 | `--shelf` | none: the station offers no Linux | the shelf: `n` is partition n of `<disk>`, `disk:n` partition n of another disk, anything else a partition node; it is stamped with the install ID |
 | `--esp` | the disk's ESP | the ESP's partition number |
 | `--memtest` | none | memtest86+ (x86 boot protocol build) for the BIOS station, as `MEMTEST.BIN` |
@@ -2590,10 +2652,10 @@ ESP's and the shelf's.
 | `--passphrase-file` | prompt | unlocks a LUKS2 shelf |
 | `--legacy` | off | station-legacy: its stage 3, jump's drivers and `--uki` in `/uki` |
 | `--uki` | none | with `--legacy` only: a UKI for the station partition's `/uki`; repeatable |
-| `--mods` | `build/bin/mod` | with `--legacy`: the drivers' directory |
+| `--mods` | `build/bin/mod`; in a release, `/usr/lib/falcon-boot/bin/mod` | with `--legacy`: the drivers' directory |
 | `--also` | none | another disk or image of the same machine, scanned for systems; repeatable |
 | `--no-scan` | off | scans only `<disk>` and `--also`, not every disk of this machine |
-| `--backup` | `falcon-station-backup-<disk>.bin` | where everything it changes is saved first |
+| `--backup` | `falcon-station-backup-<disk>.bin`; adding a half, `falcon-station-backup-<disk>-bios.bin` or `-uefi.bin` | where everything it changes is saved first |
 | `--force` | off | overwrites an existing backup file |
 | `--dry-run` | off | prints the plan and STATION.INI, writes nothing |
 | `--stage1` | `build/bin/falcon-bios-stage1.bin` | |
@@ -2608,7 +2670,23 @@ notes each partition that looks like a shelf and the `--shelf disk:n` that
 would name it. A locked shelf's UKIs are rows at boot; `--passphrase-file`
 lets STATION.INI name one as the default.
 
-**BIOS.** What it writes:
+**Adding a half.** On a disk with one half of a station, `--bios` or
+`--uefi` adds the other. It keeps the install ID and reads the shelf carrying
+that ID when `--shelf` is not given. It refuses with no flag (and says which
+flag), with both flags, for the half already there, on a disk with both, and on
+a disk whose boot record is not a station's. The added half has its own backup,
+and `remove` with that file takes off that half alone. A UEFI install's backup
+predates a BIOS half added later: `remove` with it keeps LBA 0 and the ESP's
+record, so the BIOS station goes on booting, and refuses `--full`.
+
+**BIOS on a disk with an ESP.** Stage 3 and the marker go in the ESP's reserved
+sectors, its boot record names them, and `STATION.INI`, `MEMTEST.BIN`
+(`--memtest`) and with `--legacy` the drivers and `/uki` go at its root. Stage 2
+and stage 1 are as below; there is no station partition. An ESP without the
+reserved sectors is refused with the `mkfs.fat -R` count (7.2). A station
+partition from an older install stays valid.
+
+**BIOS on a disk with no ESP.** What it writes:
 
 | what | MBR disk | GPT disk |
 |---|---|---|
@@ -2828,8 +2906,11 @@ it (`the TPM refused: code 0x00000001 in EstablishTransport`).
 
 ### 10.7 update
 
-    falcon-boot-mkstick update <disk> [--from <dir>] [--backup-dir <dir>]
-        [--passphrase-file <file>] [--key <file> --cert <file>]
+    falcon-boot-mkstick update <disk> [--from <dir>] [--shim <dir>]
+        [--replace-shim <dir>] [--appliance <file>] [--appliance-aa64 <file>]
+        [--keep-appliance]
+        [--arch <x64|aa64>] [--backup-dir <dir>] [--passphrase-file <file>]
+        [--key <file> --cert <file>]
         [--owner-auth-file <file>] [--dry-run] [--yes]
 
 Brings a stick or a station to the loaders in `--from`, in place (DESIGN
@@ -2840,6 +2921,9 @@ Section 12.14). The test rig's options (`--tpm-socket`, `--event-log`,
 |---|---|---|
 | `--from` | `build/bin` | the built loaders: `falcon-boot.efi`, `falcon-boot-aa64.efi`, `falcon-boot-station.efi`, `falcon-esp-jump.efi` (with `-aa64` for an AArch64 station), the BIOS stages, and `mod/` |
 | `--shim` | `build/shim/bins` | shimaa64 and its MokManager, for a stick that has no AArch64 chain yet |
+| `--replace-shim` | off | replaces shim and MokManager with the ones in `<dir>`: a stick's on p1 (and its AArch64 pair, when `<dir>` has one), or a station's in `\EFI\falcon` |
+| `--appliance`, `--appliance-aa64` | `build/appliance/appliance-uki.efi`, `-aa64.efi` | the signing appliances a stick's p3 gets; a default that is not built is left out |
+| `--keep-appliance` | off | leaves a stick's appliances as they are |
 | `--arch` | this machine's | the station's architecture, `x64` or `aa64` (10.6) |
 | `--backup-dir` | `.` | where what is replaced is saved |
 | `--passphrase-file` | prompt | the shelf's passphrase; the open shelf's mapping is then not used |
@@ -2852,8 +2936,8 @@ What the disk is comes from its records:
 
 | disk | found by | written |
 |---|---|---|
-| stick | a boot record, with a library of its install ID (and its shelf, unless made `--no-p3`) | the loader on p1, and the AArch64 loader beside it; a stick made before it had the AArch64 chain gets shimaa64, its MokManager and the loader, when `--from` and `--shim` hold them; stages 1-3 when LBA 0 holds stage 1 |
-| BIOS station | a boot record naming stage 3, with `STATION.INI` | stages 1-3 (`falcon-bios-station-stage3.bin`) |
+| stick | a boot record, with a library of its install ID (and its shelf, unless made `--no-p3`) | the loader on p1, and the AArch64 loader beside it; a stick made before it had the AArch64 chain gets shimaa64, its MokManager and the loader, when `--from` and `--shim` hold them; stages 1-3 when LBA 0 holds stage 1; each appliance on an encrypted p3 that is not the release's |
+| BIOS station | a boot record naming stage 3, with `STATION.INI` (on an ESP, its own or the UEFI half's) | stages 1-3 (`falcon-bios-station-stage3.bin`) |
 | station-legacy | the same, with any `*.MOD` on the partition | stages 1-3 (`falcon-bios-station-legacy-stage3.bin`) and the drivers |
 | UEFI station | the ESP's boot record, with a loader in `\EFI\falcon` | that loader; without shim, the jumper and its entry |
 
@@ -2907,10 +2991,38 @@ to `--backup-dir` first, `<stamp>` being `YYYYMMDD-HHMMSS`:
 | `<disk>-stick-loader-<stamp>.efi`, `<disk>-station-loader-<stamp>.efi` | copy it back over the loader with `mcopy` |
 | `<disk>-esp-jump-<stamp>.efi` | copy it back over `\EFI\BOOT\BOOTX64.EFI` with `mcopy` |
 | `<disk>-bootx64-<stamp>.efi` | `falcon-boot-mkstick station remove --bootx64 <file>`, or `mcopy` it back over `\EFI\BOOT\BOOTX64.EFI` |
+| `<disk>-shim-<stamp>.efi`, `<disk>-shim-mm-<stamp>.efi` | copy them back over shim and MokManager with `mcopy` |
+| `appliance-uki-prev.efi` on p3 | boot it from the chooser, or rename it over `appliance-uki.efi` |
 
-It keeps every record, `STATION.INI`, `/uki`, shim, MokManager, the
-certificate and the firmware's boot entries. It clears a pending next-boot
-marker.
+**The appliance.** On a stick with an encrypted p3, each appliance in
+`/uki` named as the release's (`appliance-uki.efi`,
+`appliance-uki-aa64.efi`) whose Authenticode digest is not the release's
+is replaced: the shelf is opened (through its OS's mapping when that has
+it open, else with the passphrase already given), the new one is signed
+with the MOK and written beside the old, and the old one becomes
+`appliance-uki-prev.efi`, which the chooser lists last and boots as a
+rollback. An older `-prev.efi` is deleted first. An appliance p3 does not
+hold is not added. The plan says
+
+    write: p3 /uki/appliance-uki.efi from <file>, signed with the stick's MOK, where the shelf holds it and it is not the release's; the old one kept as its -prev.efi
+
+and the run `p3: /uki/appliance-uki.efi signed, written and read back`,
+or `is the release's already`. When p3 has no room for the new one beside
+the old, it stops with `the new appliance-uki.efi did not go onto the
+shelf beside the old one`, and the old one stays.
+
+**Shim.** `--replace-shim <dir>` writes shim and MokManager from `<dir>`
+over the ones there, each saved first (`<disk>-shim-<stamp>.efi`,
+`<disk>-shim-mm-<stamp>.efi`). It is for a shim the firmware has revoked
+(SBAT) or a newer vendor's. The loader keeps its name, so a shim that
+starts another one is refused: `<file> starts <name>, and the loader is
+<name>`. A firmware whose SBAT level revokes the new shim does not boot it
+either, and `update` cannot read that machine's level; boot the stick
+there before relying on it.
+
+It keeps every record, `STATION.INI`, the rest of `/uki`, shim and
+MokManager (unless `--replace-shim`), the certificate and the firmware's
+boot entries. It clears a pending next-boot marker.
 
 A UEFI station with `[totp]` is resealed to the new loader in the same
 run, and prints a new secret for the authenticator. Run it from the system
@@ -3053,13 +3165,16 @@ openssl x509 -in /efi/falcon-mok.crt -noout -fingerprint -sha256
 
 ### 11.2 Neither partition is a storage location
 
-p1 holds four files and p3 holds five kinds of file:
+p1 holds seven files, or four without the AArch64 chain (`--no-aa64`). p3
+holds these kinds of file; `.falcon` is a `--p3-plain` p3's alone, and that
+p3 has no `falcon-mok.key`:
 
 ```
 p1  EFI/BOOT/BOOTX64.EFI  EFI/BOOT/grubx64.efi  EFI/BOOT/mmx64.efi
+    EFI/BOOT/BOOTAA64.EFI  EFI/BOOT/grubaa64.efi  EFI/BOOT/mmaa64.efi
     falcon-boot.cer
 
-p3  falcon-mok.key  falcon-mok.crt  uki/*.efi  vmlinuz-*  lost+found
+p3  falcon-mok.key  falcon-mok.crt  uki/*.efi  vmlinuz-*  lost+found  .falcon
 ```
 
 - `vmlinuz-*` on p3 must stay: the UKI is rebuilt from it on a kernel
@@ -3072,8 +3187,8 @@ Files, captures and backups go on p2. Check both, with p1 mounted at
 `/mnt/p1` and p3 at `/efi`:
 
 ```sh
-find /mnt/p1 -type f            # expect exactly the four above
-ls -A /efi                      # expect exactly the five kinds above
+find /mnt/p1 -type f            # expect only the files above
+ls -A /efi                      # expect only the kinds above
 ```
 
 ## 12. Troubleshooting by failure page
@@ -3209,7 +3324,7 @@ below.
 | `opening the ISO`, `reading the ISO's filesystem` | - | Copy the ISO again. |
 | `locating the ISO's loader.conf` | - | Press `c`. |
 | `placing the memory-disk record` | `this ISO has no free bytes in its root or /boot directory for the record this route adds.` | Press `c`. |
-| `checking memory for the image` | `this machine has too little memory below 4 GB to hold the image, which is where FreeBSD's loader has to put it. Press c to boot the ISO's own loader instead.` (on AArch64: `too little free memory in one run`) | As it says. |
+| `checking memory for the image` | `this machine has too little memory below 4 GB to hold the image, which is where FreeBSD's loader has to put it. Use a machine with more memory below 4 GB, or a smaller image.` (on AArch64: `too little free memory in one run` and `Use a machine with more free memory, or a smaller image.`) | As it says. |
 | `writing the loader settings` | `this ISO's loader.conf has no comment block long enough to hold the memory-disk settings.` | Press `c`. |
 
 The medium is then served as the CHN route serves it, and its later stages
@@ -3341,6 +3456,7 @@ The kernel lines, shared by DIR, POS and MEM, each ending in `.`:
 | WIN | `growing boot.wim` | - | Report it. |
 | WXP | `reserving memory for the driver injection` | `this machine has too little memory above 64 MB to inject the driver.` / `there is not enough memory to inject the driver.` | Use a machine with more memory. |
 | WXP | `reading txtsetup.sif` | - | Copy the ISO again. |
+| WXP | `reading txtsetup.sif` | `Windows 2000 install media is not supported.` | Install from Windows XP or later media. |
 | WXP | `injecting the driver into txtsetup.sif` | `txtsetup.sif is not one this loader can edit.` | Press `c`. |
 | WXP | `growing the ISO in memory` | `the ISO's i386 directory has no room for the driver's record.` / `this ISO's i386 layout is one this loader does not edit.` | Press `c`. |
 | WIN, WXP | `booting` | - | The served medium's stages follow, as CHN. |
@@ -3354,7 +3470,7 @@ The kernel lines, shared by DIR, POS and MEM, each ending in `.`:
 | `placing the memory-disk record` | `this ISO has no free bytes in its root or /boot directory for the record this route adds.` | Press `c`. |
 | `checking the processor` | `this image needs a 64-bit processor, and this one has no 64-bit mode.` | Use i386 media. |
 | `checking memory for the image` | `this ISO is too large for its i386 loader to hold as a memory disk: that loader runs under BTX and reaches only about 1 GB. A smaller i386 BSD ISO would boot.` | As it says. |
-| `checking memory for the image` | `this machine has too little memory below 4 GB to hold the image, which is where FreeBSD's loader has to put it. Press c to boot the ISO's own loader instead.` | As it says. |
+| `checking memory for the image` | `this machine has too little memory below 4 GB to hold the image, which is where FreeBSD's loader has to put it. Use a machine with more memory below 4 GB, or a smaller image.` | As it says. |
 | `writing the loader settings` | `this ISO's loader.conf has no comment block long enough to hold the memory-disk settings.` | Press `c`. |
 | `placing the medium's edits` | - | The CHN stages follow. |
 
@@ -3423,7 +3539,7 @@ followed by the signature lines of 12.2. The pages:
 
 | route | text |
 |---|---|
-| CHN, IMG | `the platform refused to load this payload.` then `Bless the media with the sign tool, turn Secure Boot off in firmware setup, or run mokutil --disable-validation from Linux.` |
+| CHN, IMG | `the platform refused to load this payload.` then `Bless the media with the sign tool, turn Secure Boot off in firmware setup, or run mokutil --disable-validation from Linux.` ESXi cannot be blessed (3.4). |
 | DIR, D3A | `the platform refused this ISO's kernel. Bless the ISO, or press c on its row to boot its own loader.` |
 | BLS, BLB | `the blessed image is not signed with a key this machine has enrolled.` then `Re-bless the ISO with the MOK key enrolled here, enroll this stick's certificate with MokManager, turn Secure Boot off in firmware setup, or run mokutil --disable-validation from Linux.` |
 | EFI | `this EFI payload is not signed with a key this machine has enrolled.` then `Bless it with the sign tool, which rewrites the payload file itself; or turn Secure Boot off in firmware setup, or run mokutil --disable-validation from Linux.` |
@@ -3433,8 +3549,8 @@ followed by the signature lines of 12.2. The pages:
 
 The ways out, all the platform's:
 
-- **Sign it with a key the machine trusts.** Bless the ISO or payload
-  (`b` on its row, or `falcon-boot-sign`), or sign a UKI with the MOK
+- **Sign it with a key the machine trusts.** Bless the ISO (`b` on its row,
+  or `falcon-boot-sign`) or payload (`falcon-boot-sign`), or sign a UKI with the MOK
   (11.1).
 - **Enroll the key.** Enroll `falcon-boot.cer` with MokManager, or in db
   on a machine that trusts only its owner's keys (11.1).
@@ -3919,7 +4035,7 @@ result is skipped unless `--force`. Its options:
 
 | option | default |
 |---|---|
-| `--states "..."` | `off ms own`; `moksb` (Secure Boot on, validation off), `bios`, `bios32` and the AArch64 columns `a64-off a64-ms a64-own` (virt under AAVMF, emulated, each wait `FALCON_CASE_A64_SCALE` (4) times as long) are asked for by name |
+| `--states "..."` | `off ms own`; `moksb` (Secure Boot on, validation off), `bios`, `bios32`, `bios32-sse2`, `bios-usb` and `bios-usb-late` (the Windows rows with the stick on EHCI USB, and in the late one taken away once WinPE is in memory and put back 15 s after Setup is up) and the AArch64 columns `a64-off a64-ms a64-own` (virt under AAVMF, emulated, each wait `FALCON_CASE_A64_SCALE` (4) times as long) are asked for by name |
 | `--routes "..."` | `dnd chain blessed` |
 | `--jobs N` | 3, each case taking `FALCON_CASE_MEM` (4 GiB) |
 | `--timeout S` | 300 seconds from the keypress to a verdict |
@@ -3967,23 +4083,40 @@ attaches them to the GitLab release, from the project's package registry.
 |---|---|
 | `falcon-boot-X.Y.Z-x86_64.tar.gz` | mkstick and the sign tool, and everything mkstick installs |
 | `falcon-boot-X.Y.Z-aarch64.tar.gz` | the same, with mkstick and the sign tool for an arm64 machine |
-| `falcon-station-X.Y.Z.tar.gz` | the BIOS station bundle, for a station with only DevLink recovery (Section 7.8) |
+| `falcon-station-X.Y.Z.tar.gz` | the BIOS station bundle, for a station on a machine with no build (Section 7.8) |
 | `falcon-jump-X.Y.Z.img` | the falcon jump floppy, 1.44 MB, ready to write (Section 9) |
 | `SHA256SUMS` | the four files' SHA-256 |
+| `SHA256SUMS.asc` | `SHA256SUMS`'s detached signature by the release key, added by its holder after the pipeline (14.1) |
+| `falcon-release.asc` | the release key's public half, as `tools/release/falcon-release.asc` holds it |
 
 Every loader in them is unsigned: `mkstick` signs one with the MOK of the
-stick or station it installs to (Section 11.1). The signing appliance's UKI
-is not in a release; `make appliance` builds it where the stick is made
+stick or station it installs to (Section 11.1). The main tarballs carry the
+signing appliance's UKI, unsigned too; `create` signs it the same way
 (Section 4.3).
 
 ### 14.1 Checking a download
 
+The release key signs `SHA256SUMS`. It is held by the project's owner,
+never by CI, and is not the pacman repository's key (14.3). Its public
+half is `tools/release/falcon-release.asc` in the repository and
+`falcon-release.asc` on each release. Check its fingerprint once:
+
+    gpg --show-keys falcon-release.asc
+
+It must be `0492 760A 04FC B420 CAAE  F4B9 8917 E2DF 73C5 696A`. Then
+check a download:
+
+    gpg --dearmor < falcon-release.asc > falcon-release.gpg
+    gpgv --keyring ./falcon-release.gpg SHA256SUMS.asc SHA256SUMS
     sha256sum -c SHA256SUMS
 
-compares the files with the checksums the release page also shows. The
-tarball and the station bundle carry their own `MANIFEST`, which their
-installers check (`sha256sum -c MANIFEST`), and which catches a file that
-changed after it was unpacked.
+`gpgv` says `Good signature` and exits 0 when `SHA256SUMS` is the one the
+key signed; the third line compares the files with it, as the release page
+also shows the checksums. A release before 1.0 has no signature. The
+tarball and the station bundle carry their own `MANIFEST`, which
+`sha256sum -c MANIFEST` checks and which catches a file that changed after
+it was unpacked. The bundle's `update.sh` runs that check; nothing runs it
+on the main tarball.
 
 ### 14.2 The main tarball
 
@@ -4054,7 +4187,44 @@ version. The overlay's daily bumper polls that file and opens the bump
 merge request, its Manifest made from those tarballs. Machines install the
 binary package the binhost builds from it.
 
-### 14.4 Building a release
+### 14.4 What stays compatible
+
+From 1.0 on, a release does not break what an earlier release of the same
+major version made or wrote. Within 1.x:
+
+| what | promise |
+|---|---|
+| a stick | Every loader boots a stick any earlier 1.x made: its partitions, their records and install ID, the shelf (Section 5, DESIGN 5.3), p2's `falcon/` directory and what is blessed there. `update` brings it to the release in place (10.7); no stick has to be made again. |
+| blessed media and the MOK | What an earlier 1.x blessed boots without blessing again, and the MOK enrolled stays the one every later 1.x signs with. No release asks for a new enrollment. |
+| a station | An installed station keeps booting, and `update` or the station bundle (7.8) brings it to the release. Every `STATION.INI` that parses keeps parsing with the same meaning. |
+| `mkstick` and `falcon-boot-sign` | Every command and flag keeps its name and meaning, and its exit status (0 done, 1 not). `ident`'s tab-separated columns (10.4) stay as they are. |
+| the release | The file names in this section, the tarball's paths under `usr/` (14.2), `SHA256SUMS`, the `falcon-boot-bin` package and its repositories (14.3). |
+
+A release may add: commands, flags, `STATION.INI` keys, route codes,
+families, rows, files in the tarball. Something added in 1.y is new to a
+1.x before it: a `STATION.INI` using a key from 1.y is refused there (the
+parser is strict, Section 8), so update a station before writing a newer
+key into its file.
+
+Outside the promise, and free to change in any release:
+
+- the screens' wording and look, the serial transcript, and every other
+  message's wording;
+- falcon jump's PC Card boot (`PCC`, station-legacy's too), which is
+  experimental;
+- the test rig's options (`--tpm-socket`, `--event-log`, `--saved-log`;
+  Section 13.4), the make targets, the harness and the build;
+- `docs/DESIGN.md`'s internals: module names, layouts in memory, what a
+  route does on the way, so long as what it boots does not change;
+- anything not released.
+
+A change that would break the promise waits for 2.0. The one exception is
+a security fix that cannot keep it, such as a revoked shim or a raised
+SBAT level, which the release notes call out with the step to take.
+Release notes also list anything 1.0 broke that 0.x made; none is
+expected.
+
+### 14.5 Building a release
 
     tools/coverage/harness.sh make release \
         MEMTEST=<memtest86+ i586> MEMTEST_EFI=<memtest86+ x86-64>
@@ -4065,5 +4235,39 @@ packages (`fetch-shims.sh`, Section 13.6) and memtest86+'s release binaries
 (`mt86p_810_i586`, `mt86p_810_x86_64`), and refuses without them. The tag's
 pipeline runs the same target with the fixture store's memtest86+, checks
 that the tag is `release_version`'s, and publishes with
-`tools/release/publish.sh`.
+`tools/release/publish.sh`, whose release description is
+`docs/release-notes/X.Y.Z.md` followed by the checksums. A release without
+its notes file is refused there, and by `release-proof` on the merge
+request before it.
+
+Before that, the merge request into master proves the same files in its
+`release-proof` job: `make release` as the tag runs it, the Arch packages
+built from it with no key (`NO_SIGN=1 tools/release/publish-arch.sh
+build/release`, which checks each holds mkstick and signs and pushes
+nothing), and
+
+    tools/coverage/harness.sh tools/release/prove.sh build/release
+
+which checks `SHA256SUMS` and both tarballs' `MANIFEST`, installs the
+x86-64 tarball over the harness container's `/usr` as an install would, and
+has that mkstick, naming no file of the build, make a stick that boots
+under OVMF with Secure Boot and under SeaBIOS (`run-core-rig.sh`'s
+`release-stick` cases). The station bundle's rig, `test-station-bundle`,
+is in the same gate.
+
+Once the tag has published, the release key's holder signs it on the machine
+that keeps the key:
+
+    tools/release/sign-sums.sh vX.Y.Z
+
+fetches `SHA256SUMS` and the four files from the release, checks them,
+signs `SHA256SUMS` with the key whose public half is
+`tools/release/falcon-release.asc`, verifies the signature with `gpgv`
+against that file alone, and attaches `SHA256SUMS.asc` and
+`falcon-release.asc` to the release (`glab`, logged in to git.airies.net).
+
+The key is made once and its public half committed:
+
+    gpg --quick-generate-key "falcon-boot release key" ed25519 sign never
+    gpg --armor --export <fingerprint> > tools/release/falcon-release.asc
 
