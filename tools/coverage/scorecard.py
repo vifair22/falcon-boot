@@ -32,6 +32,9 @@ import sys
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..')
 MANIFEST = os.path.join(ROOT, 'tools', 'coverage', 'corpus.tsv')
 RUNS = os.path.join(ROOT, 'build', 'coverage', 'runs')
+# The spinner's private-use glyphs (falcon-core/src/tui/tui.h, TUI_SPIN0), which
+# reach a reason through the serial transcript.
+SPINNER = dict.fromkeys(range(0xE000, 0xE004))
 
 STATES = [('off', 'SB off'), ('ms', 'SB on, MS CA'), ('own', 'SB on, own keys'),
           # Secure Boot on with shim's validation off (MokSBState, DESIGN
@@ -44,11 +47,19 @@ STATES = [('off', 'SB off'), ('ms', 'SB on, MS CA'), ('own', 'SB on, own keys'),
           # The same on an i686: no long mode, so the 32-bit ISOs
           # (corpus.tsv, arch) and nothing else.
           ('bios32', 'BIOS, i686'),
+          # That i686 with SSE2, PAE and NX: the same ISOs, on the processor
+          # Windows 8 and later x86 ask for (falcon-bios/src/win/win.c).
+          ('bios32-sse2', 'BIOS, i686 SSE2'),
+          # The Windows rows with the stick on USB, and taken away and back
+          # after Setup is up (tools/coverage/states.sh); shown once a case
+          # has run.
+          ('bios-usb', 'BIOS, USB stick'),
+          ('bios-usb-late', 'BIOS, USB stick late'),
           # The AArch64 machine (tools/coverage/states.sh): the arm64 ISOs
           # and nothing else, run on request. Shown once a case has run.
           ('a64-off', 'AArch64 SB off'), ('a64-ms', 'AArch64 SB on, MS CA'),
           ('a64-own', 'AArch64 SB on, own keys')]
-ON_REQUEST = ('a64-off', 'a64-ms', 'a64-own')
+ON_REQUEST = ('bios-usb', 'bios-usb-late', 'a64-off', 'a64-ms', 'a64-own')
 ROUTE_ORDER = ['dnd', 'chain', 'blessed']
 ROUTE_NAMES = {'dnd': 'drop', 'chain': 'chain', 'blessed': 'bless'}
 # Headline: Secure Boot off, and Secure Boot on where db trusts the Microsoft
@@ -84,7 +95,8 @@ def result(case_id, state, route):
             parts = f.readline().rstrip('\n').split('\t')
     except OSError:
         return None
-    r = {'verdict': parts[0], 'reason': parts[1] if len(parts) > 1 else '',
+    r = {'verdict': parts[0],
+         'reason': parts[1].translate(SPINNER) if len(parts) > 1 else '',
          'secs': parts[2] if len(parts) > 2 else '', 'loader': ''}
     try:
         with open(os.path.join(d, 'loader')) as f:
@@ -126,6 +138,11 @@ def main():
     w('BIOS, i686 is the same machine without a 64-bit mode, and is')
     w('where the 32-bit ISOs are judged; they are N/A under UEFI, whose loader')
     w('is x86-64, and the 64-bit ISOs are N/A there.')
+    w('BIOS, i686 SSE2 runs the same ISOs on a processor with SSE2, PAE and')
+    w('NX and still no 64-bit mode. BIOS, i686 is the Pentium III floor, with')
+    w('neither SSE2 nor NX, so Windows 8 and later x86 failing there while')
+    w('checking the processor is the expected result (`win_cpu_lacks`,')
+    w('`falcon-bios/src/win/win.c`); BIOS, i686 SSE2 is where they are judged.')
     w('')
     w('The headline columns are Secure Boot off and Secure Boot on where db')
     w('trusts the Microsoft CA. Secure Boot on with only the stick owner\'s')
@@ -152,6 +169,19 @@ def main():
     w('800x600)", the screenshot beside the FAIL shows ocs-scan-disk running')
     w('and listing the disk it found, and serial stayed empty for 300s. Read')
     w('the screenshot before believing one of these.')
+    w('')
+    w('A chain cell under UEFI for a Linux or BSD live ISO fails by design:')
+    w("the ISO's own loader starts a system that cannot see the virtual CD")
+    w("after ExitBootServices (DESIGN 6), and Enter's routes are the ones that")
+    w('work. A Windows chain cell reaches Setup with no install source, since')
+    w('c starts the installer unpatched. Scorecards before 1.0 counted many of')
+    w('these as passing: the harness walked onto another row and Enter booted')
+    w('the image (#26).')
+    w('')
+    w('Known failures, each with its issue: memtest86-11-x64 on BIOS, since')
+    w('the BIOS stick boots no .img (#13); windows-xp-pro-x64, which stops in')
+    w('text-mode Setup with STOP 0x7B (#31). opnsense-25.1 is a harness limit:')
+    w('a 4 GB q35 guest cannot hold its 2.2 GB image below 4 GB.')
     w('')
 
     head = ['ISO', 'tier', 'family']
@@ -190,8 +220,9 @@ def main():
                 if v in ('FAIL', 'ERROR') or (v == 'REFUSED' and rt == 'blessed'):
                     fails.append((r['id'], st, rt, v, res['reason']))
             applies[st] = not verdicts or any(v != 'N/A' for v in verdicts)
-            if st in ('off', 'moksb', 'bios', 'bios32', 'a64-off'):
-                # SB off, validation off and both BIOS columns headline the
+            if st in ('off', 'moksb', 'bios', 'bios32', 'bios32-sse2',
+                      'bios-usb', 'bios-usb-late', 'a64-off'):
+                # SB off, validation off and the BIOS columns headline the
                 # drop route: it is the product's default, and the headline
                 # is what it does.
                 ok[st] = (result(r['id'], st, 'dnd') or {}).get(
@@ -212,12 +243,15 @@ def main():
     w('')
     w('## Summary')
     w('')
-    a64_names = {'a64-off': 'AArch64 SB off, drop', 'a64-ms': 'AArch64 SB on, MS CA',
+    a64_names = {'bios-usb': 'BIOS, USB stick, drop',
+                 'bios-usb-late': 'BIOS, USB stick late, drop',
+                 'a64-off': 'AArch64 SB off, drop', 'a64-ms': 'AArch64 SB on, MS CA',
                  'a64-own': 'AArch64 SB on, own keys'}
     w('| tier | ISOs run | SB off, drop | target | SB on, MS CA | target | '
       'SB on, own keys | SB on, validation off, drop | BIOS, drop | '
-      'BIOS, i686, drop |' + ''.join(' %s |' % a64_names[st] for st in a64))
-    w('|---|---|---|---|---|---|---|---|---|---|' + '---|' * len(a64))
+      'BIOS, i686, drop | BIOS, i686 SSE2, drop |'
+      + ''.join(' %s |' % a64_names[st] for st in a64))
+    w('|---|---|---|---|---|---|---|---|---|---|---|' + '---|' * len(a64))
     def frac(t, st):
         passed, n = t.get(st, (0, 0))
         return '%d/%d (%d%%)' % (passed, n, 100 * passed // n) if n else '-'
@@ -225,12 +259,13 @@ def main():
     for tier in sorted(tally):
         t = tally[tier]
         toff, tms = TARGETS.get(tier, (None, None))
-        w('| %s | %d | %s | %s | %s | %s | %s | %s | %s | %s |'
+        w('| %s | %d | %s | %s | %s | %s | %s | %s | %s | %s | %s |'
           % (tier, t['n'], frac(t, 'off'),
              '%d%%' % toff if toff else '-',
              frac(t, 'ms'), '%d%%' % tms if tms else '-',
              frac(t, 'own'), frac(t, 'moksb'), frac(t, 'bios'),
-             frac(t, 'bios32')) + ''.join(' %s |' % frac(t, st) for st in a64))
+             frac(t, 'bios32'), frac(t, 'bios32-sse2'))
+          + ''.join(' %s |' % frac(t, st) for st in a64))
     w('')
     w('## Matrix')
     w('')
