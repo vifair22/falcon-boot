@@ -4049,14 +4049,15 @@ signing appliance's UKI, unsigned too; `create` signs it the same way
 
 ### 14.1 Checking a download
 
-The release key signs `SHA256SUMS`. It is held offline by the project's
-owner, never by CI, and is not the pacman repository's key (14.3). Its
-public half is `tools/release/falcon-release.asc` in the repository and
-`falcon-release.asc` on each release; check its fingerprint once:
+The release key signs `SHA256SUMS`. It is held by the project's owner,
+never by CI, and is not the pacman repository's key (14.3). Its public
+half is `tools/release/falcon-release.asc` in the repository and
+`falcon-release.asc` on each release. Check its fingerprint once:
 
     gpg --show-keys falcon-release.asc
 
-against the one in the repository's copy, then check a download:
+It must be `0492 760A 04FC B420 CAAE  F4B9 8917 E2DF 73C5 696A`. Then
+check a download:
 
     gpg --dearmor < falcon-release.asc > falcon-release.gpg
     gpgv --keyring ./falcon-release.gpg SHA256SUMS.asc SHA256SUMS
@@ -4162,7 +4163,7 @@ signs `SHA256SUMS` with the key whose public half is
 against that file alone, and attaches `SHA256SUMS.asc` and
 `falcon-release.asc` to the release (`glab`, logged in to git.airies.net).
 
-The key is made once, offline, and its public half committed:
+The key is made once and its public half committed:
 
     gpg --quick-generate-key "falcon-boot release key" ed25519 sign never
     gpg --armor --export <fingerprint> > tools/release/falcon-release.asc

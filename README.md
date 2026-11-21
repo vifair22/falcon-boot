@@ -143,7 +143,7 @@ Each release on the [releases page](https://git.airies.net/vifair22/falcon-boot/
 - mkstick and the sign tool as static binaries, with every unsigned loader they install, in one tarball per host architecture (`falcon-boot-X.Y.Z-x86_64.tar.gz`, `falcon-boot-X.Y.Z-aarch64.tar.gz`). Unpacked under `/usr`, they don't need any path options.
 - The BIOS station bundle.
 - The Falcon-Jump floppy image.
-- `SHA256SUMS` for all of the above, signed with the release key (`SHA256SUMS.asc`), which I keep offline. Its public half is `falcon-release.asc`, on the releases page and in `tools/release/`.
+- `SHA256SUMS` for all of the above, signed with the release key (`SHA256SUMS.asc`), which never touches CI. Its public half is `falcon-release.asc`, on the releases page and in `tools/release/`.
 
 Falcon-Boot is also available as a package, `falcon-boot-bin`, in the `falcon` pacman repository on dl.airies.net. Manual Section 14 explains how to check and install all of these.
 
