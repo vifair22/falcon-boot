@@ -58,6 +58,11 @@ static size_t g_snap_at = (size_t)-1;
 static const char *g_snap_name;
 static void snapshot(const char *name);
 
+/* With no name, the snap point keeps the cursor's row and column instead. */
+static uint16_t g_cursor_ch[FCOLS];
+static size_t g_cursor_at;
+static int g_cursor_seen;
+
 static void f_put(void *ctx, size_t row, size_t col, const uint16_t *s,
                   size_t n, uint8_t attr)
 {
@@ -72,6 +77,9 @@ static void f_put(void *ctx, size_t row, size_t col, const uint16_t *s,
         f->ch[row][col + i] = s[i];
         f->attr[row][col + i] = attr;
     }
+    /* Like a console: the cursor ends after what was written. */
+    f->cursor_row = row;
+    f->cursor_col = col + n;
     f->puts++;
 }
 
@@ -94,7 +102,13 @@ static int f_key(void *ctx, uint32_t tenths)
 
     if (f->at == g_snap_at) {
         g_snap_at = (size_t)-1;
-        snapshot(g_snap_name);
+        if (g_snap_name != (const char *)0) {
+            snapshot(g_snap_name);
+        } else {
+            memcpy(g_cursor_ch, f->ch[f->cursor_row], sizeof g_cursor_ch);
+            g_cursor_at = f->cursor_col;
+            g_cursor_seen = f->cursor_on;
+        }
     }
     if (f->at >= f->nkeys)
         return TUI_KEY_GONE;
@@ -991,6 +1005,32 @@ static void test_secret_typed(void **state)
     assert_false(screen_has("Unlock the shelf"));
 }
 
+/* The cursor sits just after the last asterisk, after a backspace too. */
+static void test_secret_cursor(void **state)
+{
+    static const int keys[] = { 'a', 'b', 'c', TUI_KEY_BACKSPACE };
+    tui_secret_spec s;
+    char buf[16];
+    size_t c;
+
+    (void)state;
+    start(keys, sizeof keys / sizeof keys[0]);
+    boot_page();
+    memset(&s, 0, sizeof s);
+    s.title = u"Unlock the shelf";
+    s.prompt = u"Passphrase for the encrypted partition:";
+    g_snap_at = 4;
+    g_snap_name = (const char *)0;
+    assert_int_equal(tui_secret(&s, buf, sizeof buf), -1);
+    assert_true(g_cursor_seen);
+    for (c = 0; c < FCOLS && g_cursor_ch[c] != u'*'; c++)
+        ;
+    assert_true(c + 2u < FCOLS);
+    assert_int_equal(g_cursor_ch[c + 1u], u'*');
+    assert_int_not_equal(g_cursor_ch[c + 2u], u'*');
+    assert_int_equal(g_cursor_at, c + 2u);
+}
+
 static void test_secret_snapshot(void **state)
 {
     static const int keys[] = { 'a', 'b', 'c' };
@@ -1317,6 +1357,7 @@ int run_tui_tests(void)
         cmocka_unit_test(test_wait_idle_and_pause),
         cmocka_unit_test(test_power_off),
         cmocka_unit_test(test_secret_typed),
+        cmocka_unit_test(test_secret_cursor),
         cmocka_unit_test(test_secret_snapshot),
         cmocka_unit_test(test_secret_silent_full_and_escape),
         cmocka_unit_test(test_secret_idle_wipes),
