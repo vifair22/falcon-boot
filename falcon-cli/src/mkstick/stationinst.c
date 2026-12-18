@@ -2120,8 +2120,11 @@ static cli_status install_run(const cli_args *a)
                             1);
     }
     for (i = 1; i < s.n_disks && rc == CLI_OK; i++) {
-        if (s.disks[i].needs_sig)
-            rc = backup_add(&bk, s.disks[i].d.path, STN_RUN_SIG, 0, 1);
+        if (!s.disks[i].needs_sig)
+            continue;
+        rc = backup_add(&bk, s.disks[i].d.path, STN_RUN_SIG, 0, 1);
+        if (rc == CLI_OK)
+            bk.runs[bk.n_runs - 1u].sig = s.disks[i].new_sig;
     }
     if (rc == CLI_OK)
         rc = backup_write(&bk, backup, cli_flag(a, "force"));

@@ -248,6 +248,8 @@ typedef struct {
     uint32_t kind;        /* stn_run_kind */
     uint64_t lba;
     uint64_t sectors;
+    uint32_t sig;         /* STN_RUN_SIG: the signature the install gave the
+                             disk; 0 in a backup older than the field */
 } stn_run;
 
 typedef struct {
@@ -282,6 +284,15 @@ int stn_run_restores(const stn_run *r, int full);
 /* Nonzero when an LBA 0 run goes back whole (the table and signature
  * with it) rather than as its boot code alone. */
 int stn_run_whole_lba0(const stn_run *r, int full);
+
+/* Takes the install's signature back off another disk. A disk's name can be
+ * another disk's by now, so cur, its LBA 0 as it is, has to show it is the
+ * one the run was saved from: it carries the signature the install gave it
+ * or, in a backup that does not say which, differs from saved in the
+ * signature alone. Then saved's signature goes into cur, whose table stays
+ * as it is, and the answer is 1; else 0, with cur untouched. */
+int stn_sig_restore(const stn_run *r, const uint8_t *saved, uint8_t *cur,
+                    size_t len);
 
 /* ---- the ESP's names (DESIGN Section 12.2) ---- */
 

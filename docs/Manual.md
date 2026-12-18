@@ -2805,6 +2805,9 @@ it made and any `falcon` entry naming the jumper; deletes the `FALCON-BIOS` part
 made. The station partition stays until it is deleted. `--full` restores
 every run: the partition tables whole (the station partition's entry goes),
 the station partition's first sectors, and the other disks' signatures.
+Another disk loses only the signature the install gave it, and only while
+it still carries it: a disk that has the name now and is not that one is
+left alone, with a warning.
 
 #### status
 
