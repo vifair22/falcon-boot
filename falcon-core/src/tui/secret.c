@@ -81,6 +81,8 @@ static void draw(const tui_secret_spec *s, size_t shown,
     size_t r;
     size_t i;
     size_t n;
+    size_t cur_row;
+    size_t cur_col;
     uint16_t star = u'*';
 
     if (extra > TUI_STATUS_ROWS)
@@ -116,8 +118,8 @@ static void draw(const tui_secret_spec *s, size_t shown,
     n = shown < FIELD_W - 1u ? shown : FIELD_W - 1u;
     for (i = 0; i < n; i++)
         put_n(r, col + 4u + i, &star, 1, A_FIELD);
-    if (d->cursor != 0)
-        d->cursor(d->ctx, 1, r, col + 4u + n);
+    cur_row = r;
+    cur_col = col + 4u + n;
     r++;
     if (s->status != (const uint16_t *)0) {
         n = len16(s->status);
@@ -146,6 +148,11 @@ static void draw(const tui_secret_spec *s, size_t shown,
     put_s(r, col + 32u, u"esc", A_INFO_EMPH);
     put_s(r, col + 36u, u"back", A_INFO);
     tui_flush();
+    /* After the flush: writing a cell moves a console's cursor, so a
+     * backspace's blanked asterisk would otherwise leave it one past the
+     * field's end. */
+    if (d->cursor != 0)
+        d->cursor(d->ctx, 1, cur_row, cur_col);
 }
 
 long tui_secret(const tui_secret_spec *s, char *buf, size_t cap)
