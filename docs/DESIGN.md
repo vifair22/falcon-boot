@@ -3734,8 +3734,14 @@ that asks for the map: it answers E820 from a copy of the loader's map with
 both ranges carved out as reserved (`e820_carve`, host tested), caps E801's
 count of 64 KiB blocks above 16 MiB below the appended region, and passes
 every other INT 15h call, the handler's own AH=87h included, to the BIOS.
-The rig checks it with `make test-bios-probe`, a medium whose boot image
-prints the map it is handed (`falcon-bios/tools/memprobe.S`).
+On the 2000/XP route the drive swap's 1 KiB lies directly below the
+handler's block and is carved out with it. `make test-bios-chain` checks the
+map with a medium whose boot image prints the one it is handed
+(`falcon-bios/tools/memprobe.S`).
+
+What a route stages for a medium (the edits, the appended region, the swap)
+is for that one attempt: a boot that comes back to the menu has forgotten it
+(`vcd_chainload`).
 
 Unlike UEFI's virtual CD, this one outlives the handoff for anything that
 reads through INT 13h, bootmgr and winload included (they drop back to real
