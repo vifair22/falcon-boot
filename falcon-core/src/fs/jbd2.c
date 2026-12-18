@@ -273,6 +273,8 @@ int jbd2_open(jbd2_log *j, jbd2_read_fn read, void *read_ctx, jbd2_map_fn map,
     if (be32(s + JS_MAXLEN) > nblocks || be32(s + JS_MAXLEN) == 0)
         return JBD2_ERR_CORRUPT;
     j->maxlen = be32(s + JS_MAXLEN);
+    if (j->maxlen > JBD2_LOG_MAX)
+        return JBD2_ERR_UNSUPPORTED;
     j->first = be32(s + JS_FIRST);
     if (j->first == 0 || j->first >= j->maxlen)
         return JBD2_ERR_CORRUPT;
@@ -401,6 +403,12 @@ int jbd2_scan(jbd2_log *j)
     }
     return JBD2_OK;
 }
+
+/* The scan stops within one descriptor's tags of the log's length, and a
+ * block holds fewer tags than bytes. */
+_Static_assert(((uint64_t)JBD2_LOG_MAX + JBD2_BLOCK_MAX) * sizeof(jbd2_ent) +
+                       JBD2_BLOCK_MAX <= UINT32_MAX,
+               "the longest log's table fits a 32-bit size_t");
 
 size_t jbd2_need(const jbd2_log *j)
 {

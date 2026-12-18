@@ -60,6 +60,11 @@ typedef struct {
     uint64_t orig;        /* uncompressed size */
 } wim_reshdr;
 
+/* The longest boot metadata and lookup table taken. A Windows 11 boot.wim's
+ * are a few megabytes; the patch's sizes are sums of these, and stay inside
+ * a 32-bit size_t because of it. */
+#define WIM_TABLE_MAX (256u << 20)
+
 typedef struct {
     uint8_t    hdr[WIM_HDR_LEN];
     uint64_t   file_size;

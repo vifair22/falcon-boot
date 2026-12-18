@@ -19,6 +19,7 @@
 #include <fs/crc32c.h>
 #include <fs/fs.h>
 #include <fs/xfs.h>
+#include <fs/xfsint.h>
 
 #define IMG      "build/test-xfs.img"
 #define IMGFRAG  "build/test-xfs-frag.img"
@@ -441,6 +442,20 @@ static void test_xfs_checksums(void **state)
     fclose(m.fp);
 }
 
+/* A log says how many blocks it covers, 128 of them in some 96 bytes, so
+ * the arena's size has to survive counts a 32-bit size_t does not: 8196503
+ * blocks came to 276 bytes there. */
+static void test_xfs_arena_size(void **state)
+{
+    (void)state;
+    assert_true(xfslog_bytes(0, 0, 0, 0) == 0);
+    assert_true(xfslog_bytes(1, 1, 1, 1) == 16u + 16u + 8u + 8u + 8u + 512u);
+    assert_true(xfslog_bytes(0, 0, 0, 8196503u) > UINT32_MAX);
+    assert_true(xfslog_bytes(UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX) >
+                UINT32_MAX);
+    assert_true(xfslog_bytes(0, 0, 0, (uint64_t)1 << 55) == UINT64_MAX);
+}
+
 int run_xfs_tests(void)
 {
     const struct CMUnitTest tests[] = {
@@ -452,6 +467,7 @@ int run_xfs_tests(void)
         cmocka_unit_test(test_xfs_dirty),
         cmocka_unit_test(test_xfs_refused),
         cmocka_unit_test(test_xfs_checksums),
+        cmocka_unit_test(test_xfs_arena_size),
     };
 
     return cmocka_run_group_tests_name("xfs", tests, NULL, NULL);
