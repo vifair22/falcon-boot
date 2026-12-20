@@ -272,6 +272,69 @@ else
     check "gpt: remove --full is the original disk outside the ESP and the shelf" same_disk
 fi
 
+# ---- the MOK's private key stays in memory ----
+#
+# openssl and sbsign are stood in for by a wrapper that runs the real one and
+# notes every private key lying under /tmp before and after it. `create` makes
+# a stick with a new key and one with a given key, and the install signs with
+# the first stick's shelf as its only source of the key.
+if [ "$(id -u)" -ne 0 ] || [ ! -d build/shim/bins ] || [ ! -f "$MOK/falcon-test-mok.key" ]; then
+    echo "SKIP  key: needs root (loop devices), build/shim/bins and $MOK"
+else
+    mkdir -p "$W/spy"
+    for t in openssl sbsign; do
+        cat >"$W/spy/$t" <<EOF
+#!/bin/bash
+look() { grep -rls 'PRIVATE KEY' /tmp/falcon-* >>"$PWD/$W/spy.found"; echo "$t" >>"$PWD/$W/spy.calls"; }
+look
+"$(command -v $t)" "\$@"; rc=\$?
+look
+exit \$rc
+EOF
+        chmod +x "$W/spy/$t"
+    done
+    : >"$W/spy.found"
+    printf pw >"$W/pass"
+    mk_stick() { # image, arguments
+        local img=$1
+        shift
+        PATH=$PWD/$W/spy:$PATH "$MK" create "$img" --force --size 1G \
+            --p1-size 64M --iso-size 300M --p3-size 200M --p4-size rest \
+            --passphrase-file "$W/pass" --shim build/shim/bins "$@" \
+            >"$img.log" 2>&1 || { cat "$img.log"; false; }
+    }
+    check "key: create with a new key" mk_stick "$W/new.img" --cert-out "$W/new.crt"
+    check "key: create with a given key" mk_stick "$W/given.img" \
+        --key "$MOK/falcon-test-mok.key" --cert "$MOK/falcon-test-mok.crt"
+    check "key: --key-out writes the pair" mk_stick "$W/out.img" --key-out "$W/key-out"
+    pub=$(openssl pkey -in "$W/key-out/falcon-mok.key" -pubout 2>/dev/null || true)
+    check "key: which is a pair" test -n "$pub" -a \
+        "$pub" = "$(openssl x509 -in "$W/key-out/falcon-mok.crt" -noout -pubkey 2>/dev/null)"
+    p3_of() {
+        local s n
+        read -r s n < <(sfdisk -d "$1" | sed -n \
+            's/.*img3 : start= *\([0-9]*\), size= *\([0-9]*\).*/\1 \2/p')
+        dd if="$1" of="$2" bs=1M iflag=skip_bytes,count_bytes \
+            skip=$((s * 512)) count=$((n * 512)) status=none
+    }
+    p3_of "$W/new.img" "$W/new-shelf.img"
+    K=$W/key.img
+    truncate -s 1G "$K"
+    sgdisk -o -n 1:2048:+100M -t 1:EF00 "$K" >/dev/null
+    mkfs.fat -F 32 -s 1 --offset 2048 --mbr=n "$K" 102400 >/dev/null 2>&1
+    PATH=$PWD/$W/spy:$PATH "$MK" station install "$K" --uefi \
+        --shelf "$W/new-shelf.img" --passphrase-file "$W/pass" \
+        --backup "$W/key.bak" >"$W/key-install.log" 2>&1 && ok "key: install signs with the shelf's" ||
+        { cat "$W/key-install.log"; bad "key: install signs with the shelf's"; }
+    mcopy -o -i "$K@@1048576" ::/EFI/falcon/falconx64.efi "$W/falconx64.efi" || true
+    check "key: the loader verifies against the stick's certificate" \
+        sbverify --cert "$W/new.crt" "$W/falconx64.efi"
+    check "key: openssl and sbsign were watched" \
+        test "$(sort -u "$W/spy.calls" | wc -l)" -eq 2
+    sort -u "$W/spy.found"
+    check "key: no private key was ever in a file under /tmp" test ! -s "$W/spy.found"
+fi
+
 echo
 echo "station install: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
