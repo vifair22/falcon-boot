@@ -27,7 +27,6 @@
 #include <win/win.h>
 #include <iso/vcd.h>
 #include <mbr/swap.h>
-#include <mem/lowmem.h>
 #include <mem/heap.h>
 #include <linux/linux.h>
 
@@ -741,15 +740,15 @@ static int xp_bake_edits(uint8_t *sys, size_t sys_len, uint8_t *app,
  * with no partition it can use, which is the stick when the stick booted. On
  * top of the virtual CD, whose own reads go to the BIOS below this, the next
  * disk is made 0x80 and the stick moves out of the way. */
+static void xp_swap(uint16_t seg)
+{
+    swap_install(seg, 0x81u);
+}
+
 static void xp_system_disk(const bios_disk *d)
 {
-    uint16_t seg;
-
-    if (d->drive != 0x80u || peek8(BDA_DISK_COUNT) < 2u)
-        return;
-    seg = lowmem_segment(SWAP_BYTES);
-    if (seg != 0)
-        swap_install(seg, 0x81u);
+    if (d->drive == 0x80u && peek8(BDA_DISK_COUNT) >= 2u)
+        vcd_below(SWAP_BYTES, xp_swap);
 }
 
 int win_xp_boot(bios_disk *d, fs_vol *p2, const part_entry *p2part,
@@ -931,7 +930,7 @@ int win_xp_boot(bios_disk *d, fs_vol *p2, const part_entry *p2part,
         goto no_room;
     }
     boot_stage(r, "booting");
-    vcd_before_handover = xp_system_disk;
+    xp_system_disk(d);
     return vcd_chainload(d, p2, p2part, iso, &g_iso, r);
 
 no_room:

@@ -148,7 +148,7 @@ unique within each such set, so `#include <fs/exfat.h>` means one file, and
   against `tools/analyze-baseline.txt`.
 - Rigs: `make test-stick`, `run-stick`, `run-stick-secboot`, `test-core`,
   `test-station`, `test-station-uefi`, `test-station-installed`,
-  `test-tpm-rig`, `test-tpm`, `test-bios-img`, `test-bios-probe`,
+  `test-tpm-rig`, `test-tpm`, `test-bios-img`, `test-bios-probe`, `test-bios-chain`,
   `test-jump`, `test-station-bios`, `test-station-fixtures`,
   `test-station-legacy`, `test-devlink`, `test-aa64`.
 - `tools/coverage/harness.sh <command>` runs anything else in the same
