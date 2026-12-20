@@ -254,7 +254,6 @@ static int rec_open(xfs_vol *v, uint64_t bb, lrec *r)
 {
     uint8_t chunk[BB];
     uint32_t crc;
-    uint32_t size;
     uint32_t k;
     int rc;
 
@@ -264,13 +263,12 @@ static int rec_open(xfs_vol *v, uint64_t bb, lrec *r)
         return rc;
     if (be32(r->hdr) != LOG_MAGIC || (be32(r->hdr + 8) & 2u) == 0)
         return XFS_ERR_JOURNAL;
-    size = be32(r->hdr + 320);
-    r->hdr_bbs = size > 32768u ? (size + 32767u) / 32768u : 1u;
+    r->hdr_bbs = xfs_rec_hdrs(be32(r->hdr + 8), be32(r->hdr + 320));
     r->len = be32(r->hdr + 12);
     r->nops = be32(r->hdr + 40);
     r->lsn = be64(r->hdr + 16);
     r->tail_lsn = be64(r->hdr + 24);
-    if (r->hdr_bbs > HDR_BBS_MAX ||
+    if (r->hdr_bbs == 0 || r->hdr_bbs > HDR_BBS_MAX ||
         r->len > r->hdr_bbs * CYCLE_WORDS * BB)
         return XFS_ERR_JOURNAL;
     if (r->hdr_bbs > 1u) {

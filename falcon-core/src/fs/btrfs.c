@@ -418,14 +418,18 @@ static int next_leaf(btrfs_vol *v, bpath *p)
 }
 
 /* The item at the path's slot, moving to the next leaf when the slot is
- * past this one's last. 1 with *it, 0 at the end of the tree. */
+ * past this one's last. 1 with *it, 0 at the end of the tree. Only a root
+ * may be an empty leaf; nodes that share one could hold a walk for as many
+ * steps as the tree has paths. */
 static int path_item(btrfs_vol *v, bpath *p, bitem *it)
 {
-    while (p->slot[0] >= p->nr[0]) {
+    if (p->slot[0] >= p->nr[0]) {
         int rc = next_leaf(v, p);
 
         if (rc <= 0)
             return rc;
+        if (p->nr[0] == 0)
+            return BTRFS_ERR_CORRUPT;
     }
     {
         int rc = item_at(v, p->phys[0], p->slot[0], it);
@@ -434,13 +438,34 @@ static int path_item(btrfs_vol *v, bpath *p, bitem *it)
     }
 }
 
+/* The item after the path's, *it being the path's: 1 with *it, 0 at the end
+ * of the tree. Keys only rise, which is what ends a walk whose nodes lead
+ * back to a leaf it has been through. */
+static int path_next(btrfs_vol *v, bpath *p, bitem *it)
+{
+    btrfs_key prev = it->key;
+    int rc;
+
+    p->slot[0]++;
+    rc = path_item(v, p, it);
+    if (rc == 1 && key_cmp(&it->key, &prev) <= 0)
+        return BTRFS_ERR_CORRUPT;
+    return rc;
+}
+
 /* The first item not below `want`: 1 with *it, 0 when there is none. */
 static int search_ge(btrfs_vol *v, uint64_t root, uint8_t level,
                      const btrfs_key *want, bpath *p, bitem *it)
 {
     int rc = descend(v, root, level, want, p);
 
-    return rc != BTRFS_OK ? rc : path_item(v, p, it);
+    if (rc != BTRFS_OK)
+        return rc;
+    rc = path_item(v, p, it);
+    /* The next leaf's first item, when its keys are out of order. */
+    if (rc == 1 && key_cmp(&it->key, want) < 0)
+        return BTRFS_ERR_CORRUPT;
+    return rc;
 }
 
 /* The last item not above `want`: 1 with *it, 0 when every item is above
@@ -530,8 +555,7 @@ static int chunk_tree(btrfs_vol *v, uint64_t root, uint8_t level)
         rc = add_chunk(v, it.key.offset, c, it.size);
         if (rc != BTRFS_OK)
             return rc;
-        p.slot[0]++;
-        rc = path_item(v, &p, &it);
+        rc = path_next(v, &p, &it);
     }
     return rc < 0 ? rc : BTRFS_OK;
 }
@@ -575,8 +599,7 @@ static int default_subvol(btrfs_vol *v, uint64_t *id)
             }
             at += 30u + name_len + data_len;
         }
-        p.slot[0]++;
-        rc = path_item(v, &p, &it);
+        rc = path_next(v, &p, &it);
     }
     return rc < 0 ? rc : BTRFS_OK;
 }
