@@ -933,9 +933,9 @@ builds `build/appliance/appliance-uki.efi`, unsigned, and
 
 the same image for an AArch64 machine, `appliance-uki-aa64.efi`. Both build
 in the harness (`make` runs there), which carries both sd-stubs and the
-arm64 `sbsign`. Their kernel and modules are Fedora's, at the build
-`tools/fetch-fedora-kernel.sh` pins; the first build downloads it into
-`build/fedora-kernel/`. `APPLIANCE_KERNEL=<file>` names the kernel instead,
+arm64 `sbsign`. Their kernel and modules are Debian's 6.12 LTS, at the build
+`tools/fetch-debian-kernel.sh` pins; the first build downloads it into
+`build/debian-kernel/`. `APPLIANCE_KERNEL=<file>` names the kernel instead,
 and `APPLIANCE_CMDLINE` replaces its cmdline (default
 `console=ttyS1,115200 console=tty0 quiet loglevel=3 panic=15`, `ttyAMA0` on
 AArch64). When the rig's test MOK exists each also writes a `-signed.efi`
@@ -3780,7 +3780,7 @@ Every path without a directory is in `build/bin/`. `bios`, `station`,
 `station-legacy`, `jump`, `appliance` and `station-bundle` are not in `all`.
 
 `appliance` and `appliance-aa64` take their kernel and modules from
-Fedora's packages (`tools/fetch-fedora-kernel.sh`). Build `station-bundle` and `mkstick32` in the harness container
+Debian's packages (`tools/fetch-debian-kernel.sh`). Build `station-bundle` and `mkstick32` in the harness container
 (13.5), whose image has the 32-bit static libc:
 
     tools/coverage/harness.sh make station-bundle MEMTEST=<file>
@@ -3939,7 +3939,7 @@ It is always rebuilt from the template.
 |---|---|---|
 | `payload` | `build/test/payload.efi` | |
 | `test-iso`, `test-img` | the payload as an El Torito ISO, and a GPT and superfloppy `.img` | sudo |
-| `test-uki` | `build/test/fixture-uki.efi`, an sd-stub UKI, and its signed copy; `build/test/fixture-uki-aa64.efi` and its signed copy are the AArch64 one (`UKI_ARCH=aa64`), on Fedora's arm64 kernel (`tools/fetch-fedora-kernel.sh`) | the test MOK; the Arch ISO (`ARCH_ISO`) |
+| `test-uki` | `build/test/fixture-uki.efi`, an sd-stub UKI, and its signed copy; `build/test/fixture-uki-aa64.efi` and its signed copy are the AArch64 one (`UKI_ARCH=aa64`), on Debian's arm64 kernel (`tools/fetch-debian-kernel.sh`) | the test MOK; the Arch ISO (`ARCH_ISO`) |
 | `test-stick` | `build/test-stick.img`, the four-partition stick with the BIOS stages | sudo |
 | `test-station` | `build/test-station.img`, a disk with the station installed | sudo |
 | `test-bios-img` | `build/test-bios.img` (MBR) and `build/test-bios-gpt.img` (GPT) | no root |

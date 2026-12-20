@@ -50,7 +50,7 @@ if [[ $APPLIANCE_ARCH == aa64 ]]; then
     SUFFIX=-aa64
     VARS="$OUT/AAVMF_VARS.secboot.mok.fd"
     VARS_TEMPLATE=build/mok-test/AAVMF_VARS.secboot.mok.fd
-    FIXTURE_KERNEL=build/fedora-kernel/aarch64/vmlinuz
+    FIXTURE_KERNEL=build/debian-kernel/arm64/vmlinuz
     FIXTURE_INITRD=build/test/fixture-initrd-aa64.cpio
 else
     SUFFIX=

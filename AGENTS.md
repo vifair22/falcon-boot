@@ -111,8 +111,8 @@ unique within each such set, so `#include <fs/exfat.h>` means one file, and
   `mkstick`, `sign` (also linked static for the appliance), `common`.
 - `falcon-appliance/`: the on-stick signing appliance. `src/` is PID 1
   (`appliance.h` has the map), `image/` the UKI recipe (`mk-appliance.sh`,
-  `programs.list`, `modules.list`, each entry with its reason) on Fedora's
-  kernel for both machines (`tools/fetch-fedora-kernel.sh`; `make
+  `programs.list`, `modules.list`, each entry with its reason) on Debian's
+  LTS kernel for both machines (`tools/fetch-debian-kernel.sh`; `make
   appliance`, `make appliance-aa64`), `tools/` the QEMU proofs.
 - `falcon-hook/`: the program the loaders append to an ISO's initrd (DESIGN
   6.4), x86-64, i586 and AArch64 from one source, embedded as generated C

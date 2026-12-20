@@ -248,9 +248,9 @@ $(FIXTURE_UKI): falcon-efi/tools/mk-test-uki.sh \
 		falcon-efi/tools/uki-init/init.c $(MOK_KEY)
 	falcon-efi/tools/mk-test-uki.sh
 
-# The AArch64 one: Fedora's arm64 kernel (tools/fetch-fedora-kernel.sh).
+# The AArch64 one: Debian's arm64 kernel (tools/fetch-debian-kernel.sh).
 $(FIXTURE_UKI_AA64): falcon-efi/tools/mk-test-uki.sh \
-		falcon-efi/tools/uki-init/init.c tools/fetch-fedora-kernel.sh \
+		falcon-efi/tools/uki-init/init.c tools/fetch-debian-kernel.sh \
 		$(MOK_KEY)
 	UKI_ARCH=aa64 falcon-efi/tools/mk-test-uki.sh
 

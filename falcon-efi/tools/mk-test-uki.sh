@@ -13,8 +13,8 @@
 #   build/test/fixture-uki-signed.efi   signed with the throwaway test MOK
 #
 # With UKI_ARCH=aa64, the same for AArch64, as fixture-uki-aa64.efi and
-# fixture-uki-aa64-signed.efi: Fedora's arm64 kernel
-# (tools/fetch-fedora-kernel.sh), the arm64 stub, the init built for arm64,
+# fixture-uki-aa64-signed.efi: Debian's arm64 kernel
+# (tools/fetch-debian-kernel.sh), the arm64 stub, the init built for arm64,
 # and the PL011 console, ttyAMA0.
 #
 # Ingredients:
@@ -61,7 +61,7 @@ x64)
     ;;
 aa64)
     STUB=/usr/lib/systemd/boot/efi/linuxaa64.efi.stub
-    KERNEL="${UKI_KERNEL:-build/fedora-kernel/aarch64/vmlinuz}"
+    KERNEL="${UKI_KERNEL:-build/debian-kernel/arm64/vmlinuz}"
     SUFFIX=-aa64
     CONSOLE=ttyAMA0
     CC_INIT=(clang --target=aarch64-linux-gnu -fuse-ld=lld)
@@ -100,8 +100,8 @@ mkdir -p "$WORK/root/dev"
 # bsdtar reads ISO9660 directly, so no loop mount and no sudo. Extracting to a
 # scratch directory keeps the one write anywhere near the ISO on our side of
 # the fence.
-if [[ ! -f "$KERNEL" && "$UKI_ARCH" == aa64 ]]; then
-    tools/fetch-fedora-kernel.sh aarch64
+if [[ -z "${UKI_KERNEL:-}" && "$UKI_ARCH" == aa64 ]]; then
+    tools/fetch-debian-kernel.sh arm64
 fi
 if [[ ! -f "$KERNEL" ]]; then
     arch_iso_resolve

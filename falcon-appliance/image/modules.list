@@ -1,57 +1,80 @@
-# The kernel modules the appliance needs, by name. Their dependencies are
-# resolved from the kernel's own modules.dep by mk-appliance.sh, which is
-# exactly the kind of list that should not be maintained by hand. No
-# device-mapper: p3 is decrypted in process (falcon-appliance/src/shelf.c).
+# The kernel modules the appliance needs, by name, and after a name the
+# architecture it is for when it is not both (x64, aa64: APPLIANCE_ARCH's
+# names). Their dependencies are resolved by mk-appliance.sh. No device-mapper:
+# p3 is decrypted in process (falcon-appliance/src/shelf.c).
 #
 # The appliance's hardware needs are exactly three: reach the stick, draw on a
-# screen, and read a keyboard. The rig can only ever test the middle one, since
-# QEMU hands the stick over as emulated SATA (virtio on AArch64) and the
-# keyboard as PS/2 (built-in USB HID on AArch64), and those drivers are built
-# into the kernel. So the first and the third are
-# carried here on the strength of what a real machine looks like, not on the
-# strength of a green test run.
+# screen, and read a keyboard. Debian's kernel has only the screen (efifb) and
+# the PS/2 keyboard built in. Everything else is here, buses included: there is
+# no udev and no modprobe in the image, so what this file does not name, or a
+# named module does not depend on, is not there. /init loads them in this
+# order.
 #
-# Reach the stick: the rig's emulated SATA never exercises the stick's real
-# bus. A falcon stick is a USB stick by definition, so the bus it arrives on
-# is not optional.
-# Both drivers are listed because which one claims a given bridge is the
-# bridge's choice, not ours.
-#
-# Read a keyboard: USB (usbhid, hid-generic) and PS/2 (i8042, atkbd) are built
-# in, but i2c-hid is not, and a great many modern laptops drive their built-in
-# keyboard over it. Without these the appliance would boot, print its prompts
-# perfectly, and ignore every keystroke - which looks exactly like the console
-# trap falcon-appliance/src/console.c describes, and would send the next person
-# chasing that again. i2c-hid-of is device-tree and cannot apply on x86;
-# hid-multitouch is a touchpad and nothing here needs a pointer.
-#
-# Write into a .img payload: blessing one signs the loader inside the image's
-# own filesystem, and falcon-cli/src/sign/payload.c does that through the kernel
-# rather than through mtools - a loop device configured for the partition's
-# byte range, mounted vfat. Neither driver is built in (CONFIG_BLK_DEV_LOOP=m,
-# CONFIG_VFAT_FS=m, read out of this kernel's own IKCONFIG), and vfat's
-# dependency on fat is resolved below rather than listed.
-#
-# What is deliberately NOT listed is the character sets that mount needs. A
-# vfat mount with no options loads the codepage and the I/O charset the kernel
-# was configured with, and a missing one fails the mount with a message about
-# a charset rather than about the image; here they are CONFIG_FAT_DEFAULT_
-# CODEPAGE=437 and CONFIG_FAT_DEFAULT_IOCHARSET="ascii", and both nls_cp437
-# and nls_ascii are BUILT IN on this kernel (they appear in modules.builtin,
-# not in modules.dep). Naming either would be a build failure by the rule
-# in mk-appliance.sh, which is the resolver doing its job.
-#
-# Names are the ones modules.dep uses, hyphens and all, because the resolver
-# looks them up literally rather than going through modprobe's aliasing.
-# Only list what is actually a module: the host controller (xhci-pci,
-# xhci-hcd) and the SCSI disk layer (sd_mod) are built into Fedora's kernel,
-# on both architectures, and naming them here is a build failure, correctly, since the same failure is
-# what a typo deserves.
+# A kernel with one of these built in is fine, the resolver skips it. A name
+# that is neither built in nor a module fails the build, as a typo should.
 
-exfat           # p2
-loop            # into a .img payload's filesystem
-vfat            #   ... and the FAT inside it
-usb-storage     # the stick itself, whichever driver its bridge picks
+exfat                   # p2
+
+# Write into a .img payload: blessing one signs the loader inside the image's
+# own filesystem, through a loop device configured for the partition's byte
+# range and mounted vfat (falcon-cli/src/sign/payload.c). A vfat mount loads
+# the codepage and charset the kernel was configured with (437, ascii) by
+# asking for modprobe, and fails on the charset when it is missing.
+loop
+vfat
+nls_cp437
+nls_ascii
+
+# Reach the stick. EHCI goes before its companions: a full-speed device on a
+# port EHCI has not claimed yet is enumerated twice.
+xhci-pci
+xhci-pci-renesas        # Renesas's chips, which xhci-pci leaves to it
+ehci-pci
+ohci-pci
+uhci-hcd        x64
+usb-storage             # which of the two claims a stick is its bridge's choice
 uas
-i2c-hid         # laptop keyboards on i2c
+sd_mod                  # the disk either one attaches
+ahci                    # a stick in a SATA dock, and the x86-64 rig's
+ata_piix        x64
+virtio_blk              # a virtual machine's, and the AArch64 rig's
+
+# Read a keyboard: USB, and the I2C many laptops have theirs on, with the bus
+# under it. Without these the appliance prints its prompts and ignores every
+# key, which looks like the console trap falcon-appliance/src/console.c
+# describes.
+usbhid
+hid-generic
+intel-lpss-pci  x64
+intel-lpss-acpi x64
+i2c-designware-pci x64
+i2c-designware-platform
+i2c-hid
 i2c-hid-acpi
+i2c-hid-of      aa64
+i2c-qcom-geni   aa64
+i2c-rk3x        aa64
+
+# What devicetree boards and Snapdragon laptops have between the processor and
+# a USB port or that I2C bus.
+fixed           aa64    # regulators
+gpio-regulator  aa64
+pwm-regulator   aa64
+fan53555        aa64
+rohm-bd718x7    aa64
+axp20x-i2c      aa64
+qcom-rpmh-regulator aa64
+qcom-spmi-pmic  aa64
+gpio-rockchip   aa64    # pins, clocks, resets, interconnects
+pinctrl-x1e80100 aa64
+tcsrcc-x1e80100 aa64
+gcc-sm8150      aa64
+qnoc-sc7180     aa64
+qnoc-sc8180x    aa64
+qnoc-sc8280xp   aa64
+reset-imx7      aa64
+reset-raspberrypi aa64
+phy-fsl-imx8m-pcie aa64 # PCIe, where the USB controller sits behind it
+phy-rockchip-pcie aa64
+phy-xgene       aa64
+pci-meson       aa64
