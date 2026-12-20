@@ -1096,7 +1096,9 @@ the CD-ROM and storage variants). A filesystem may issue reads above
 `PASSIVE_LEVEL`, so the lower-disk read runs on a dedicated servicing
 thread, never inline in the dispatch routine, and it is `ZwReadFile` through
 a nonpaged bounce buffer, not a hand-built IRP forwarding the caller's
-mapped MDL.
+mapped MDL. A disk read that fails fails the CD read
+(`STATUS_IO_DEVICE_ERROR`), so Setup retries it or names the file; only bytes
+no extent holds read as zeros (`wj_serve`, `winjumpcore.c`).
 
 Kernel-mode code signing decides where the driver loads. Windows
 kernel-mode driver trust chains to Microsoft's own roots, not to the MOK or

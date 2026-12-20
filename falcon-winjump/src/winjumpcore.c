@@ -97,6 +97,57 @@ int wj_backing_extents(const extmap_hdr *hdr, const uint8_t *map, size_t map_len
     return WJ_OK;
 }
 
+int wj_serve(const wj_extent *ext, uint32_t n, uint64_t off, uint32_t len,
+             wj_sector_read read, void *ctx, uint8_t *out)
+{
+    uint32_t done = 0;
+
+    if ((ext == (const wj_extent *)0 && n > 0) || out == (uint8_t *)0 ||
+        read == (wj_sector_read)0 || len > UINT64_MAX - off)
+        return WJ_ERR_BAD_ARG;
+    while (done < len) {
+        uint64_t here = off + done;
+        uint32_t run = len - done;
+        const wj_extent *in = (const wj_extent *)0;
+        uint32_t i;
+
+        for (i = 0; i < n && in == (const wj_extent *)0; i++) {
+            const wj_extent *e = &ext[i];
+
+            if (here >= e->iso_offset && here - e->iso_offset < e->length)
+                in = e;
+            else if (e->length > 0 && e->iso_offset > here &&
+                     e->iso_offset - here < run)
+                run = (uint32_t)(e->iso_offset - here);
+        }
+        if (in != (const wj_extent *)0) {
+            uint64_t at = here - in->iso_offset;
+
+            run = len - done;
+            if (in->length - at < run)
+                run = (uint32_t)(in->length - at);
+            if (read(ctx, in->disk_offset + at, run, out + done) != 0)
+                return WJ_ERR_IO;
+        } else {
+            memset(out + done, 0, run);
+        }
+        done += run;
+    }
+    return WJ_OK;
+}
+
+int wj_write_fits(uint64_t offset, uint64_t length, uint64_t size,
+                  uint32_t in)
+{
+    return length <= in && offset <= size && length <= size - offset;
+}
+
+int wj_backing_fits(uint32_t path_bytes, uint32_t count, uint32_t in)
+{
+    return (path_bytes & 1u) == 0 && path_bytes <= in && count > 0 &&
+           count <= (in - path_bytes) / (uint32_t)sizeof(wj_extent);
+}
+
 static int kv_space(char c)
 {
     return c == ' ' || c == '\t' || c == '\r' || c == '\n';
