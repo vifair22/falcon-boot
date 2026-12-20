@@ -89,11 +89,48 @@ static void test_append_and_pad(void **state)
     assert_int_equal(sgn_pad4_file("/nonexistent/dir/f"), SGN_ERR_IO);
 }
 
+/* A scratch directory is new each time, this user's alone whatever the
+ * umask, and never one that was there already. */
+static void test_work_dir(void **state)
+{
+    char top[] = "/tmp/falcon-sgn-work.XXXXXX";
+    char parent[64];
+    char a[128];
+    char b[128];
+    char small[16];
+    struct stat st;
+    mode_t mask;
+
+    (void)state;
+    assert_non_null(mkdtemp(top));
+    (void)snprintf(parent, sizeof parent, "%s/made", top);
+
+    mask = umask(0);
+    assert_int_equal(sgn_work_dir(parent, "w", a, sizeof a), SGN_OK);
+    assert_int_equal(sgn_work_dir(parent, "w", b, sizeof b), SGN_OK);
+    (void)umask(mask);
+    assert_string_not_equal(a, b);
+    assert_int_equal(strncmp(a, parent, strlen(parent)), 0);
+    assert_int_equal(lstat(a, &st), 0);
+    assert_true(S_ISDIR(st.st_mode));
+    assert_int_equal(st.st_mode & 0777, 0700);
+
+    assert_int_equal(sgn_work_dir(parent, "w", small, sizeof small),
+                     SGN_ERR_NOSPACE);
+    assert_string_equal(small, "");
+
+    assert_int_equal(rmdir(a), 0);
+    assert_int_equal(rmdir(b), 0);
+    assert_int_equal(rmdir(parent), 0);
+    assert_int_equal(rmdir(top), 0);
+}
+
 int run_util_tests(void)
 {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_cmdline_insert),
         cmocka_unit_test(test_append_and_pad),
+        cmocka_unit_test(test_work_dir),
     };
 
     return cmocka_run_group_tests_name("sign util", tests, NULL, NULL);
