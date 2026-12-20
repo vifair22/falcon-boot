@@ -35,6 +35,11 @@ typedef struct {
 int linux_boot(const linux_object *kernel, const linux_object *initrd,
                unsigned n_initrd, const char *cmdline, void (*last)(void));
 
+/* Called just before the jump, after `last`, on every boot, when not NULL:
+ * what the app has running that must not outlive it (station-legacy's USB
+ * controllers). */
+extern void (*linux_before_handover)(void);
+
 /* The reason the last linux_boot returned, as a sentence without its full
  * stop; NULL before any failure. */
 const char *linux_why(void);

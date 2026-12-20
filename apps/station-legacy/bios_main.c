@@ -90,7 +90,7 @@ static void legacy_handover(uint8_t drive)
 
 static const station_app k_app = {
     "station-legacy", u"falcon-boot " FALCON_VERSION_STATION_LEGACY,
-    legacy_rows, legacy_boot, legacy_handover
+    legacy_rows, legacy_boot, legacy_handover, jroute_kbd_release
 };
 
 void bios_main(uint8_t drive)

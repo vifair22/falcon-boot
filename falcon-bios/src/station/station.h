@@ -31,6 +31,10 @@ typedef struct {
      * `drive`, after the chain's last read (mbr/chain.h,
      * chain_before_handover). May be NULL. */
     void (*handover)(uint8_t drive);
+    /* Called when the machine goes to something that reads no disk through
+     * the BIOS's vectors from here (an encrypted shelf's kernel, memtest86+)
+     * or back to the firmware (Escape). May be NULL. */
+    void (*leaving)(void);
 } station_app;
 
 /* The station: the disks, the station partition, the rows, the notices,
