@@ -127,6 +127,8 @@ int wim_open(wim_read_fn read, void *ctx, uint64_t size, wim_info *w)
         !in_file(w, &w->boot_meta) ||
         (w->boot_meta.flags & WIM_RES_METADATA) == 0)
         return WIM_ERR_CORRUPT;
+    if (w->lookup.orig > WIM_TABLE_MAX || w->boot_meta.orig > WIM_TABLE_MAX)
+        return WIM_ERR_FORMAT;
     return WIM_OK;
 }
 

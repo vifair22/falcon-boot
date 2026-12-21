@@ -17,6 +17,9 @@ int xfs_log_last(xfs_vol *v, uint64_t *head, uint64_t *rec);
 /* Replays a log that is not clean into an overlay every read of v then goes
  * through (xfslog.c). XFS_ERR_NOMEM with *need the bytes mem was asked
  * for. */
+/* The arena a replay needs for pass 1's counts. */
+uint64_t xfslog_bytes(uint32_t nstart, uint32_t ncancel, uint32_t nint,
+                      uint64_t nbb);
 int xfslog_replay(xfs_vol *v, const xfs_mem *mem, size_t *need);
 
 /* Drops the overlay and gives its memory back. */
