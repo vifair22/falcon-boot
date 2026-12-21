@@ -611,6 +611,7 @@ static void test_backup(void **state)
     assert_int_equal(stn_backup_run(&b, 0, STN_RUN_REGION, 19509248, 16384),
                      STN_OK);
     assert_int_equal(stn_backup_run(&b, 1, STN_RUN_SIG, 0, 1), STN_OK);
+    b.runs[3].sig = 0x5a7a0b02u;
     assert_int_equal(stn_backup_run(&b, 2, STN_RUN_SIG, 0, 1), STN_ERR_ARG);
     assert_int_equal(stn_backup_run(&b, 0, STN_RUN_GAP, 1, 0), STN_ERR_ARG);
     assert_int_equal(stn_backup_run(&b, 0, STN_RUN_GAP, 1,
@@ -629,6 +630,8 @@ static void test_backup(void **state)
     assert_int_equal(back.runs[2].kind, STN_RUN_REGION);
     assert_int_equal(back.runs[2].lba, 19509248);
     assert_int_equal(back.runs[3].disk, 1);
+    assert_int_equal(back.runs[0].sig, 0);
+    assert_int_equal(back.runs[3].sig, 0x5a7a0b02u);
 
     /* What remove writes back. */
     assert_true(stn_run_restores(&back.runs[0], 0));
@@ -990,6 +993,53 @@ static void test_add_decide(void **state)
     assert_int_equal(stn_add_decide(1, 0, 0, 0, 1), STN_ADD_REFUSE);
 }
 
+/* Another disk's signature comes off the disk the install gave it to, and
+ * no other that has its name by now. */
+static void test_sig_restore(void **state)
+{
+    static const uint8_t given[4] = { 0x02, 0x0b, 0x7a, 0x5a };
+    uint8_t saved[512], cur[512], other[512];
+    stn_run r;
+
+    (void)state;
+    memset(saved, 0xA5, sizeof saved);
+    memset(saved + 440, 0, 4);
+    memset(&r, 0, sizeof r);
+    r.kind = STN_RUN_SIG;
+    r.sectors = 1;
+    r.sig = 0x5a7a0b02u;
+
+    /* The disk, repartitioned since: its new table stays. */
+    memcpy(cur, saved, sizeof cur);
+    memcpy(cur + 440, given, 4);
+    cur[446] = 0x11;
+    assert_true(stn_sig_restore(&r, saved, cur, sizeof cur));
+    assert_memory_equal(cur + 440, saved + 440, 4);
+    assert_int_equal(cur[446], 0x11);
+
+    /* Another disk under the name. */
+    memset(other, 0x3C, sizeof other);
+    memcpy(cur, other, sizeof cur);
+    assert_false(stn_sig_restore(&r, saved, cur, sizeof cur));
+    assert_memory_equal(cur, other, sizeof cur);
+
+    /* A backup that does not say what it gave: the rest has to match. */
+    r.sig = 0;
+    assert_false(stn_sig_restore(&r, saved, cur, sizeof cur));
+    assert_memory_equal(cur, other, sizeof cur);
+    memcpy(cur, saved, sizeof cur);
+    memcpy(cur + 440, given, 4);
+    assert_true(stn_sig_restore(&r, saved, cur, sizeof cur));
+    assert_memory_equal(cur, saved, sizeof cur);
+    memcpy(cur + 440, given, 4);
+    cur[446] = 0x11;
+    assert_false(stn_sig_restore(&r, saved, cur, sizeof cur));
+
+    r.kind = STN_RUN_LBA0;
+    assert_false(stn_sig_restore(&r, saved, cur, sizeof cur));
+    assert_false(stn_sig_restore(NULL, saved, cur, sizeof cur));
+}
+
 int run_stationcore_tests(void)
 {
     const struct CMUnitTest tests[] = {
@@ -1015,6 +1065,7 @@ int run_stationcore_tests(void)
         cmocka_unit_test(test_fw_parse),
         cmocka_unit_test(test_is_esp_jump),
         cmocka_unit_test(test_add_decide),
+        cmocka_unit_test(test_sig_restore),
     };
 
     return cmocka_run_group_tests_name("stationcore", tests, NULL, NULL);
