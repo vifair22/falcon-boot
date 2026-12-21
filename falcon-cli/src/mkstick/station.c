@@ -726,9 +726,40 @@ static const char *run_name(uint32_t kind)
     case STN_RUN_GPT_BACKUP: return "the backup GPT";
     case STN_RUN_REGION:     return "the station partition's first sectors";
     case STN_RUN_ESP_BOOT:   return "the ESP's boot sector";
-    case STN_RUN_SIG:        return "LBA 0 (the disk signature)";
+    case STN_RUN_SIG:        return "the disk signature";
     }
     return "?";
+}
+
+/* LBA 0 of the disk a signature run names now, with the install's signature
+ * taken back off it, into out. 0, with why logged, when that disk cannot be
+ * read or is not the one the install signed. */
+static int sig_run_ready(const char *path, uint32_t sector,
+                         const stn_run *run, const uint8_t *saved,
+                         uint8_t *out)
+{
+    mks_dev dev;
+    cli_status rc;
+
+    dev.sector = sector;
+    dev.fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (dev.fd < 0) {
+        log_warn("%s cannot be opened; its signature stays", path);
+        return 0;
+    }
+    rc = dev_read(&dev, 0, 1, out);
+    (void)close(dev.fd);
+    if (rc != CLI_OK) {
+        cli_error_clear();
+        log_warn("%s cannot be read; its signature stays", path);
+        return 0;
+    }
+    if (!stn_sig_restore(run, saved, out, sector)) {
+        log_warn("%s is not the disk the install gave a signature to, or no "
+                 "longer carries it; left alone", path);
+        return 0;
+    }
+    return 1;
 }
 
 static cli_status write_run(const char *path, uint32_t sector,
@@ -850,6 +881,7 @@ static cli_status remove_run_arch(const cli_args *a)
     int uefi_stays;
     int esp;
     uint8_t *data[STN_BK_MAX_RUNS];
+    int skip[STN_BK_MAX_RUNS] = { 0 };
     stn_backup b;
     char idhex[33];
     mks_disk d;
@@ -937,11 +969,27 @@ static cli_status remove_run_arch(const cli_args *a)
                  (b.flags & STN_FLAG_UEFI) == 0u && esp >= 0 &&
                  esp_has_uefi(&d, &r, esp);
 
+    /* Another disk is known by its name alone, which may be a different
+     * disk's now, and its table is not the install's to put back: what goes
+     * back is its sector as it is, less the signature. */
+    for (i = 0; i < b.n_runs && full; i++) {
+        const stn_run *run = &b.runs[i];
+        uint8_t now[BIOS_SECTOR_MAX];
+
+        if (run->kind != STN_RUN_SIG)
+            continue;
+        skip[i] = run->disk == 0u || run->lba != 0u || run->sectors != 1u ||
+                  !sig_run_ready(b.disks[run->disk], b.sector, run, data[i],
+                                 now);
+        if (!skip[i])
+            memcpy(data[i], now, b.sector);
+    }
+
     for (i = 0; i < b.n_runs; i++) {
         const stn_run *run = &b.runs[i];
 
         log_info("%s %s: %s (LBA %llu, %llu sector(s))",
-                 stn_run_restores(run, full) &&
+                 stn_run_restores(run, full) && !skip[i] &&
                          !(keep_lba0 && run->disk == 0u &&
                            run->kind == STN_RUN_LBA0) &&
                          !((bios_stays || uefi_stays) &&
@@ -1045,7 +1093,7 @@ static cli_status remove_run_arch(const cli_args *a)
         const stn_run *run = &b.runs[i];
         const char *path = run->disk == 0u ? d.path : b.disks[run->disk];
 
-        if (!stn_run_restores(run, full) ||
+        if (!stn_run_restores(run, full) || skip[i] ||
             (run->disk == 0u && run->kind == STN_RUN_LBA0) ||
             ((bios_stays || uefi_stays) && run->kind == STN_RUN_ESP_BOOT))
             continue;

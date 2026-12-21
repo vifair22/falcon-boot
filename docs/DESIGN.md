@@ -4688,7 +4688,9 @@ header). The Manual's Section 10.6 is its reference.
   writes back what undoes the install and leaves what the user owns: LBA
   0's boot code but not its table, so the station partition stays listed
   until the user deletes it. `--full` writes back everything, which is the
-  disk as it was.
+  disk as it was. Another disk is known by its `/dev` name alone, so its run
+  records the signature the install gave it, and `--full` takes that off the
+  disk that carries it and writes nothing to one that does not.
 - **The shelf** is stamped through the tools that own its format:
   `cryptsetup token` (any falcon token already there removed first) or
   `debugfs` writing `/.falcon` into the unmounted ext4, and read back with

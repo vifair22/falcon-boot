@@ -150,6 +150,22 @@ check "mbr: remove leaves the station partition" grep -q 'img2 :' <(sfdisk -d "$
 check "mbr: remove --full is the original disk, byte for byte" cmp -s "$M" "$W/mbr.orig"
 check "mbr: and the second disk's" cmp -s "$D2" "$W/disk2.orig"
 
+# The second disk's name on a different disk by the time of the remove, as
+# /dev/sdX names are.
+cp "$W/mbr.orig" "$M"
+rm -f "$W/swap.bak"
+"$MK" station install "$M" --bios --also "$D2" --backup "$W/swap.bak" >/dev/null 2>&1
+mv "$D2" "$W/disk2.away"
+truncate -s 64M "$D2"
+printf 'label: dos\nlabel-id: 0x12345678\nunit: sectors\nstart=2048, size=40960, type=83\nstart=43008, type=83\n' |
+    sfdisk -q "$D2"
+cp "$D2" "$W/stranger.orig"
+"$MK" station remove --backup "$W/swap.bak" --full >"$W/swap.log" 2>&1 &&
+    ok "swap: remove --full" || { cat "$W/swap.log"; bad "swap: remove --full"; }
+check "swap: another disk under the name is left alone" cmp -s "$D2" "$W/stranger.orig"
+check "swap: and it is said" grep -q 'is not the disk the install gave a signature' "$W/swap.log"
+mv "$W/disk2.away" "$D2"
+
 # ---- station-legacy: jump's drivers and /uki in the station partition ----
 mkdir -p "$W/mods"
 for m in ATA EHCI UHCI OHCI PCC; do
