@@ -851,7 +851,7 @@ static void test_extents_nofat_size_overflow_rejected(void **state)
  * heap. The walk is bounded only by the size, and the size by nothing
  * until it had to fit the heap: DataLength near 2^64 walked the loop
  * forever. Past the heap it is refused before any FAT read; at the heap it
- * is walked, cluster_count steps at most, and ends. */
+ * is refused once the walk comes round, whatever heap is claimed. */
 static void test_extents_chain_loop_bounded(void **state)
 {
     synth_vol sv;
@@ -861,7 +861,7 @@ static void test_extents_chain_loop_bounded(void **state)
     static const uint32_t cls[2] = { 10u, 11u };
     uint64_t heap;
     size_t count = 99;
-    int rc;
+    uint8_t b;
 
     (void)state;
     mount_vol(&sv, &v);
@@ -879,11 +879,21 @@ static void test_extents_chain_loop_bounded(void **state)
     assert_int_equal(exfat_file_open(&v, &f, &e), EXFAT_ERR_CORRUPT);
 
     set_ent(&e, cls[0], heap, 0u);
-    count = 0;
-    rc = exfat_file_extents(&v, &e, NULL, 0, &count);
-    assert_true(rc == EXFAT_OK || rc == EXFAT_ERR_NOSPACE);
-    assert_true(count > 0);
+    assert_int_equal(exfat_file_extents(&v, &e, NULL, 0, &count),
+                     EXFAT_ERR_CORRUPT);
     assert_int_equal(exfat_file_open(&v, &f, &e), EXFAT_OK);
+    assert_int_equal(exfat_file_read(&f, heap - 1u, 1, &b),
+                     EXFAT_ERR_CORRUPT);
+
+    /* A heap claimed far past the device, which nothing else bounds: 2^40
+     * bytes of this loop were 2^40 / EX_CB steps. */
+    v.cluster_count = 0xFFFFFFF0u;
+    set_ent(&e, cls[0], (uint64_t)1 << 40, 0u);
+    assert_int_equal(exfat_file_extents(&v, &e, NULL, 0, &count),
+                     EXFAT_ERR_CORRUPT);
+    assert_int_equal(exfat_file_open(&v, &f, &e), EXFAT_OK);
+    assert_int_equal(exfat_file_read(&f, e.size - 1u, 1, &b),
+                     EXFAT_ERR_CORRUPT);
     synth_free(&sv);
 }
 

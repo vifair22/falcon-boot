@@ -10,6 +10,10 @@
 /* len bytes at byte `at` of the volume, through the window. */
 int xfs_rd(xfs_vol *v, uint64_t at, uint32_t len, void *out);
 
+/* The basic blocks a log record's headers take, from its version and the
+ * iclog size it names; 0 for a size past the largest iclog (256 KiB). */
+uint32_t xfs_rec_hdrs(uint32_t version, uint32_t size);
+
 /* The log's head, and the basic block of the last whole record before it
  * (~0 when there is none). */
 int xfs_log_last(xfs_vol *v, uint64_t *head, uint64_t *rec);
