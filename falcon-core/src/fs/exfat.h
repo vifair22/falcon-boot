@@ -115,6 +115,12 @@ typedef struct {
     uint64_t sec_buf_off;        /* volume byte offset cached, ~0 invalid */
 } exfat_dir;
 
+/* A cluster a chain walk passed, to know it again if the chain loops. */
+typedef struct {
+    uint32_t cluster;
+    uint64_t index;
+} exfat_mark;
+
 /* Open file, read at arbitrary byte offsets. The virtual CD (DESIGN Section 6
  * stage 2) serves every firmware block read through this, walking forward
  * through multi-GB ISOs, so the chain position is cached between calls: a
@@ -131,6 +137,7 @@ typedef struct {
     /* Chain cursor: cur_cluster is the cur_index'th cluster of the file. */
     uint32_t cur_cluster;
     uint64_t cur_index;
+    exfat_mark mark;
 
     /* One-sector cache, for requests that are not sector-aligned. */
     uint8_t  sec_buf[EXFAT_MAX_SECTOR];

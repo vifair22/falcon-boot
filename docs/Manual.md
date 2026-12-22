@@ -933,9 +933,9 @@ builds `build/appliance/appliance-uki.efi`, unsigned, and
 
 the same image for an AArch64 machine, `appliance-uki-aa64.efi`. Both build
 in the harness (`make` runs there), which carries both sd-stubs and the
-arm64 `sbsign`. Their kernel and modules are Fedora's, at the build
-`tools/fetch-fedora-kernel.sh` pins; the first build downloads it into
-`build/fedora-kernel/`. `APPLIANCE_KERNEL=<file>` names the kernel instead,
+arm64 `sbsign`. Their kernel and modules are Debian's 6.12 LTS, at the build
+`tools/fetch-debian-kernel.sh` pins; the first build downloads it into
+`build/debian-kernel/`. `APPLIANCE_KERNEL=<file>` names the kernel instead,
 and `APPLIANCE_CMDLINE` replaces its cmdline (default
 `console=ttyS1,115200 console=tty0 quiet loglevel=3 panic=15`, `ttyAMA0` on
 AArch64). When the rig's test MOK exists each also writes a `-signed.efi`
@@ -2805,6 +2805,9 @@ it made and any `falcon` entry naming the jumper; deletes the `FALCON-BIOS` part
 made. The station partition stays until it is deleted. `--full` restores
 every run: the partition tables whole (the station partition's entry goes),
 the station partition's first sectors, and the other disks' signatures.
+Another disk loses only the signature the install gave it, and only while
+it still carries it: a disk that has the name now and is not that one is
+left alone, with a warning.
 
 #### status
 
@@ -3780,7 +3783,7 @@ Every path without a directory is in `build/bin/`. `bios`, `station`,
 `station-legacy`, `jump`, `appliance` and `station-bundle` are not in `all`.
 
 `appliance` and `appliance-aa64` take their kernel and modules from
-Fedora's packages (`tools/fetch-fedora-kernel.sh`). Build `station-bundle` and `mkstick32` in the harness container
+Debian's packages (`tools/fetch-debian-kernel.sh`). Build `station-bundle` and `mkstick32` in the harness container
 (13.5), whose image has the 32-bit static libc:
 
     tools/coverage/harness.sh make station-bundle MEMTEST=<file>
@@ -3939,7 +3942,7 @@ It is always rebuilt from the template.
 |---|---|---|
 | `payload` | `build/test/payload.efi` | |
 | `test-iso`, `test-img` | the payload as an El Torito ISO, and a GPT and superfloppy `.img` | sudo |
-| `test-uki` | `build/test/fixture-uki.efi`, an sd-stub UKI, and its signed copy; `build/test/fixture-uki-aa64.efi` and its signed copy are the AArch64 one (`UKI_ARCH=aa64`), on Fedora's arm64 kernel (`tools/fetch-fedora-kernel.sh`) | the test MOK; the Arch ISO (`ARCH_ISO`) |
+| `test-uki` | `build/test/fixture-uki.efi`, an sd-stub UKI, and its signed copy; `build/test/fixture-uki-aa64.efi` and its signed copy are the AArch64 one (`UKI_ARCH=aa64`), on Debian's arm64 kernel (`tools/fetch-debian-kernel.sh`) | the test MOK; the Arch ISO (`ARCH_ISO`) |
 | `test-stick` | `build/test-stick.img`, the four-partition stick with the BIOS stages | sudo |
 | `test-station` | `build/test-station.img`, a disk with the station installed | sudo |
 | `test-bios-img` | `build/test-bios.img` (MBR) and `build/test-bios-gpt.img` (GPT) | no root |
@@ -3957,6 +3960,7 @@ case, judged from serial.
 | `test-station-installed` | stations the installer put on GPT, 4Kn GPT and 4Kn MBR disks | sudo |
 | `test-tpm-rig` | the TPM probe and the UEFI station's TOTP check, swtpm as TPM 2.0 (TIS, CRB) and 1.2, Secure Boot off and on | `swtpm` (else one SKIP line); `build/test-station.img` for the station cases |
 | `test-aa64` | the AArch64 station's cases from the station, installed and TPM rigs, on virt under AAVMF, emulated | sudo; `swtpm` |
+| `test-bios-chain` | media chainloaded off the BIOS stick: a boot after one that failed, and the 2000/XP route's drive swap with the memory map handed on | `xorriso` |
 | `test-station-bios` | the BIOS station's chains, drive swap, STATION.INI and next boot under SeaBIOS | |
 | `test-station-fixtures` | the BIOS station in front of the fixture disks of `falcon-bios/tools/fixtures/` (FreeDOS, Windows 98 SE) | sudo (`qemu-nbd`) |
 | `test-station-legacy` | station-legacy on a qcow2 overlay of the A21m's disk, every row | sudo; the A21m image (`A21M_ORIG`, default `/home/vifair/a21m-image/DJSA-210.img`); the rig QEMU for its CF and menu cases; the devlink client (`DEVLINK_CLIENT`) for its DevLink case |
@@ -4058,11 +4062,12 @@ image), and `memtest86-11-arm64` is `memtest86-usb.img` out of PassMark's
 
     falcon-efi/tools/shim-spike/fetch-shims.sh
 
-downloads four pinned shim packages (Fedora shim-x64 16.1-7 and 15.8-5,
-openSUSE shim 16.1-4.2, Debian shim-signed 1.51+16.1-2), unpacks them with
-`bsdtar`, and puts the binaries in `build/shim/bins/` under vendor-prefixed
-names (`fedora-16.1-shimx64.efi`, `fedora-16.1-mmx64.efi`, ...). A package
-already downloaded is not fetched again.
+downloads Fedora's shim 16.1-7 for x86-64 and AArch64, checks each package
+against its pinned sha256, unpacks them with `bsdtar`, and puts the binaries
+in `build/shim/bins/` under vendor-prefixed names (`fedora-16.1-shimx64.efi`,
+`fedora-16.1-mmx64.efi`, ...). A package already downloaded is checked and
+not fetched again. `fetch-shims.sh spike` adds the two others
+`run-probe.sh` boots, Fedora's 15.8-5 and Debian's 1.51+16.1-2.
 
 `mkstick create` takes shim from `--shim <dir>` (default `build/shim/bins`,
 or a release's `/usr/lib/falcon-boot/shim/bins`, which holds the Fedora 16.1
@@ -4232,7 +4237,8 @@ expected.
 writes the four files to `build/release/`. It builds in the harness
 container because the static programs carry its libc. It needs the shim
 packages (`fetch-shims.sh`, Section 13.6) and memtest86+'s release binaries
-(`mt86p_810_i586`, `mt86p_810_x86_64`), and refuses without them. The tag's
+(`mt86p_810_i586`, `mt86p_810_x86_64`), and refuses without them, or with a
+build whose sha256 is not the one in `tools/release/third-party.sha256`. The tag's
 pipeline runs the same target with the fixture store's memtest86+, checks
 that the tag is `release_version`'s, and publishes with
 `tools/release/publish.sh`, whose release description is
@@ -4260,7 +4266,10 @@ that keeps the key:
 
     tools/release/sign-sums.sh vX.Y.Z
 
-fetches `SHA256SUMS` and the four files from the release, checks them,
+checks the tag's signature, so the tag has to be fetched first, and gets
+`SHA256SUMS` and the four files from the release. It refuses a `SHA256SUMS`
+that names anything but those four, or that is not the one the tag's
+`release` job kept as its artifact, and files that do not match it. Then it
 signs `SHA256SUMS` with the key whose public half is
 `tools/release/falcon-release.asc`, verifies the signature with `gpgv`
 against that file alone, and attaches `SHA256SUMS.asc` and

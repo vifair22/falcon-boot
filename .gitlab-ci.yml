@@ -108,6 +108,7 @@ test:
   stage: test
   script:
     - *fixtures
+    - tools/coverage/harness.sh make test-release-tools
     - rc=0; tools/coverage/harness.sh make test-junit || rc=$?
     - rm -rf junit && cp -r "$FALCON_BUILD_DIR/junit" junit || true
     - exit $rc
@@ -205,6 +206,7 @@ rigs:
           - test-tpm-rig
           - test-station-installed
           - test-station-install
+          - test-bios-chain
           - test-station-bios
           - test-station-fixtures
           - test-station-legacy

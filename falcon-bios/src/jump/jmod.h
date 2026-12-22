@@ -119,8 +119,8 @@ typedef struct {
     void (*int16)(jmod_regs *r);
     /* What probe took from the machine, given back: a socket powered down,
      * its windows closed. The route calls it when it comes back without a
-     * handover. 0 when there is nothing to give back (the USB modules keep
-     * their keyboards up, DESIGN Section 13.6). */
+     * handover. 0 when there is nothing to give back (a USB module's
+     * controllers are stopped by the core, hw/usb/hcstop.c). */
     void (*release)(void);
 } jmod_ops;
 

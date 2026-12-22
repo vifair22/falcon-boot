@@ -61,6 +61,7 @@
 /* The iclogs in flight at a crash, whose blocks before the head can still
  * carry the cycle before (XLOG_MAX_ICLOGS of 256 KiB). */
 #define LOG_TORN    4096u
+#define LOG_REC_MAX 262144u /* XLOG_MAX_RECORD_BSIZE */
 #define OP_UNMOUNT  0x20u
 
 static uint16_t be16(const uint8_t *p)
@@ -482,6 +483,13 @@ static int log_head(xfs_vol *v, uint64_t *head)
     return XFS_OK;
 }
 
+uint32_t xfs_rec_hdrs(uint32_t version, uint32_t size)
+{
+    if ((version & 2u) == 0 || size <= 32768u)
+        return 1;
+    return size > LOG_REC_MAX ? 0 : (size + 32767u) / 32768u;
+}
+
 /* The head, and the last whole record before it: a record that runs past
  * the head did not finish, and the one before it is the last. */
 int xfs_log_last(xfs_vol *v, uint64_t *head, uint64_t *last)
@@ -518,9 +526,9 @@ int xfs_log_last(xfs_vol *v, uint64_t *head, uint64_t *last)
         rc = rd(v, v->log_off + rec * BB, sizeof h, h);
         if (rc != XFS_OK)
             return rc;
-        hdr_bbs = 1;
-        if ((be32(h + 8) & 2u) != 0 && be32(h + 320) > 32768u)
-            hdr_bbs = (be32(h + 320) + 32767u) / 32768u;
+        hdr_bbs = xfs_rec_hdrs(be32(h + 8), be32(h + 320));
+        if (hdr_bbs == 0)
+            return XFS_ERR_JOURNAL;
         len_bbs = ((uint64_t)be32(h + 12) + BB - 1u) / BB;
         dist = (*head + n - rec) % n;
         if ((dist == 0 ? n : dist) < hdr_bbs + len_bbs) {
@@ -559,8 +567,9 @@ static int log_clean(xfs_vol *v)
         rc = rd(v, v->log_off + rec * BB + 320u, 4, s);
         if (rc != XFS_OK)
             return rc;
-        hdr_bbs = (be32(h + 8) & 2u) != 0 && be32(s) > 32768u
-                      ? (be32(s) + 32767u) / 32768u : 1u;
+        hdr_bbs = xfs_rec_hdrs(be32(h + 8), be32(s));
+        if (hdr_bbs == 0)
+            return XFS_ERR_JOURNAL;
     }
     rc = rd(v, v->log_off + ((rec + hdr_bbs) % v->log_bbs) * BB, sizeof op,
             op);

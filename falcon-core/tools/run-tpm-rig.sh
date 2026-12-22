@@ -35,7 +35,8 @@ if ! command -v swtpm >/dev/null || ! command -v swtpm_setup >/dev/null; then
     exit 0
 fi
 
-DIR=build/tpm-rig
+# Absolute: swtpm -d leaves this directory before it opens its state.
+DIR=$PWD/build/tpm-rig
 rm -rf "$DIR"
 mkdir -p "$DIR/tpm2" "$DIR/tpm12"
 

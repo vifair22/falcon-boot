@@ -79,6 +79,11 @@ enum {
 
 #define JBD2_BLOCK_MAX 4096u
 
+/* The longest journal taken, in blocks: the most mke2fs and tune2fs will
+ * make. A log of this many tags is what keeps jbd2_need inside a 32-bit
+ * size_t. */
+#define JBD2_LOG_MAX 10240000u
+
 typedef int (*jbd2_read_fn)(void *ctx, uint64_t off, uint64_t len, void *buf);
 
 /* Journal block jblk (0 is the journal superblock) to the filesystem block

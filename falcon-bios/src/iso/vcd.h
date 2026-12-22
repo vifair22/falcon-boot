@@ -22,11 +22,10 @@
  *
  * Returns nonzero with *r filled in when the medium cannot be served: no
  * BIOS boot image in its catalog, or an ISO in more pieces on p2 than the
- * handler will scan. What it hands over is logged to serial. */
-/* Called once the resident is hooked and its memory taken, the last thing
- * before the medium has the machine; NULL for nothing. Must not fail. */
-extern void (*vcd_before_handover)(const bios_disk *d);
-
+ * handler will scan. What it hands over is logged to serial.
+ *
+ * Everything staged below (the overlay, the kept memory, the second
+ * resident) is for this one medium: a return has forgotten it. */
 int vcd_chainload(bios_disk *d, fs_vol *p2, const part_entry *p2part,
                   const fs_dirent *iso, fs_file *isofile, boot_result *r);
 
@@ -39,6 +38,13 @@ int vcd_chainload_drive(bios_disk *d, uint64_t n_cd, boot_result *r);
  * the medium is handed along with the virtual CD's own. At most two. */
 int vcd_keep(uint64_t base, uint64_t len);
 void vcd_keep_reset(void);
+
+/* A second resident to go in front of the virtual CD's: `bytes` (whole KB)
+ * directly below its block, hidden from the memory map with it. `install` is
+ * given the segment once the virtual CD is hooked, the last thing before the
+ * medium has the machine, and must not fail. A machine without the memory
+ * boots the medium without it. */
+void vcd_below(uint32_t bytes, void (*install)(uint16_t seg));
 
 /* The catalog entry a BIOS boots: the default entry, or the first that says
  * x86 (media/eltorito.c's header says why the platform is not trusted

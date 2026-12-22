@@ -125,6 +125,11 @@ int sgn_read_file(const char *path, char **out, size_t *len, size_t max);
  * leaves the previous manifest intact rather than a truncated one. */
 int sgn_write_file_atomic(const char *path, const void *buf, size_t len);
 int sgn_mkdir_p(const char *path);
+/* Makes parent/name.XXXXXX, new, under a name nobody could have put there
+ * first, and this user's alone: what is about to be signed is staged in it,
+ * and parent is usually /tmp. The path goes to out, which is empty on
+ * failure. */
+int sgn_work_dir(const char *parent, const char *name, char *out, size_t cap);
 int sgn_file_exists(const char *path);
 
 /* Size of a regular file. SGN_ERR_IO when it is not one. */

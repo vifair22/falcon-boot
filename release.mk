@@ -20,7 +20,8 @@
 # MEMTEST=... MEMTEST_EFI=...`): the static programs carry its libc, and the
 # station bundle refuses a 32-bit one built for a newer processor. memtest86+
 # is shipped as released, MEMTEST the i586 build for the BIOS images and
-# MEMTEST_EFI the x86-64 one.
+# MEMTEST_EFI the x86-64 one. Those two and the shims have to be the builds
+# tools/release/third-party.sha256 names.
 
 RELEASE_DATADIR := /usr/lib/falcon-boot
 RELEASE_DIR     := build/release
@@ -88,6 +89,9 @@ release-check:
 		{ echo "release: MEMTEST_EFI= names memtest86+'s x86-64 build" >&2; exit 1; }
 	@for f in $(RELEASE_SHIM); do test -f $$f || \
 		{ echo "release: no $$f (falcon-efi/tools/shim-spike/fetch-shims.sh)" >&2; exit 1; }; done
+	@tools/release/check-third-party.sh memtest-i586.bin=$(MEMTEST) \
+		memtest-x86_64.efi=$(MEMTEST_EFI) \
+		$(foreach f,$(RELEASE_SHIM),$(notdir $(f))=$(f))
 
 # The tree under the tarball's top directory is the one a package installs
 # from /, so a package is that directory copied, and a person can run
@@ -142,4 +146,7 @@ define release_tar
 		--sort=name falcon-boot-$(SEMVER)
 endef
 
-.PHONY: release release-check
+test-release-tools:
+	tools/release/test-release-tools.sh
+
+.PHONY: release release-check test-release-tools

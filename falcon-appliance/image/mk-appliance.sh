@@ -33,16 +33,16 @@
 #
 # Everything else in the image is closure: the shared libraries those programs
 # need (walked with ldd, or by their ELF NEEDED entries for arm64, which ldd
-# cannot run here), and the kernel modules Fedora ships outside its vmlinuz
-# (modules.list, plus what each one's depends= names). The kernel is Fedora's
-# for both architectures (tools/fetch-fedora-kernel.sh), so there is one
+# cannot run here), and the kernel modules Debian ships outside its vmlinuz
+# (modules.list, plus what each one's depends= names). The kernel is Debian's
+# LTS for both architectures (tools/fetch-debian-kernel.sh), so there is one
 # source to keep current. Both sd-stubs are in the image, so either
 # architecture's appliance blesses either architecture's media. There is no shell, no interpreter, no network tooling, and no
 # package manager.
 #
-# What that costs on this host: 19 MB of initramfs uncompressed, 6.2 MB
-# compressed, a 22.9 MB UKI of which 16.6 MB is the kernel, and under ten
-# seconds to build. The Windows preparation route (7-Zip with its 7z.so, the
+# What that costs: 20 MB of initramfs uncompressed, 5.4 MB compressed, and a
+# 17.7 MB UKI of which 12.2 MB is the kernel. The AArch64 one is 43 MB, since
+# Debian ships that kernel uncompressed. The Windows preparation route (7-Zip with its 7z.so, the
 # libstdc++ only it needed, and libwim) is gone: the loader patches Windows
 # media at boot instead (DESIGN Section 6.4). ukify's Python runtime (33 MB)
 # and the ICU tables behind the host bsdtar's XAR support (32 MB) are gone
@@ -62,14 +62,14 @@ APPLIANCE_ARCH="${APPLIANCE_ARCH:-x64}"
 STUB_DIR=/usr/lib/systemd/boot/efi
 case "$APPLIANCE_ARCH" in
 x64)
-    FARCH=x86_64 SUFFIX= STUB=$STUB_DIR/linuxx64.efi.stub
+    DARCH=amd64 SUFFIX= STUB=$STUB_DIR/linuxx64.efi.stub
     SIGN_STATIC=build/bin/falcon-boot-sign-static
     INIT=build/bin/falcon-boot-appliance-init
     TOOLS_ROOT=
     SERIAL_TTY=ttyS1
     ;;
 aa64)
-    FARCH=aarch64 SUFFIX=-aa64 STUB=$STUB_DIR/linuxaa64.efi.stub
+    DARCH=arm64 SUFFIX=-aa64 STUB=$STUB_DIR/linuxaa64.efi.stub
     SIGN_STATIC=build/bin/falcon-boot-sign-static-aa64
     INIT=build/bin/falcon-boot-appliance-init-aa64
     # Debian's arm64 sbsign and sbverify, unpacked in the harness image;
@@ -87,7 +87,7 @@ esac
 OUT=build/appliance
 WORK="$OUT/work$SUFFIX"
 ROOT="$WORK/root"
-KDIR=build/fedora-kernel/$FARCH
+KDIR=build/debian-kernel/$DARCH
 KERNEL="${APPLIANCE_KERNEL:-$KDIR/vmlinuz}"
 INITRD="$OUT/appliance-initrd$SUFFIX.zst"
 UKI="$OUT/appliance-uki$SUFFIX.efi"
@@ -130,7 +130,9 @@ read_list() {
 }
 mapfile -t BINARIES < <(read_list "$IMAGE_DIR/programs.list")
 
-mapfile -t MODULES < <(read_list "$IMAGE_DIR/modules.list")
+# A module with an architecture after its name is for that one only.
+mapfile -t MODULES < <(read_list "$IMAGE_DIR/modules.list" |
+    awk -v a="$APPLIANCE_ARCH" 'NF == 1 || $2 == a { print $1 }')
 
 for t in bsdtar cpio readelf zstd xz strings; do
     command -v "$t" >/dev/null 2>&1 || {
@@ -165,22 +167,22 @@ mkdir -p "$ROOT"
 
 # ---- kernel ----
 #
-# Fedora's, at the build tools/fetch-fedora-kernel.sh pins: its vmlinuz (an
-# EFI-stub bzImage on x86-64, a zboot PE on AArch64) and its core modules.
-if [[ ! -f "$KERNEL" || ! -d "$KDIR/modules" ]]; then
-    tools/fetch-fedora-kernel.sh "$FARCH"
-fi
+# Debian's, at the build tools/fetch-debian-kernel.sh pins: its vmlinuz (an
+# EFI-stub bzImage on x86-64, an uncompressed Image on AArch64) and its
+# modules. Asked for every time, so a build directory from before the pin
+# moved is brought up to it.
+tools/fetch-debian-kernel.sh "$DARCH"
 KVER=$(cat "$KDIR/kver")
 echo "   kernel: $KERNEL ($(stat -c%s "$KERNEL") bytes, $KVER)"
 
 # ---- kernel modules ----
 #
-# Fedora ships exFAT, loop, vfat and the USB storage drivers as modules, so
-# the appliance cannot mount p2 or reach into a .img payload without
-# carrying them. Decompressed here so /init needs nothing from the kernel
+# Debian ships nearly every driver as a module, so the appliance cannot see a
+# USB port, mount p2 or reach into a .img payload without carrying them.
+# Decompressed here so /init needs nothing from the kernel
 # beyond finit_module; the module signature is inside the .ko and survives,
 # which is what lets these load on a kernel that came up under Secure Boot.
-# The packages carry no modules.dep (depmod writes it at install), so each
+# The package carries no modules.dep (depmod writes it at install), so each
 # module's own .modinfo says what it needs (depends=), and anything in
 # modules.builtin is in the kernel already.
 MODDIR="$KDIR/modules"
@@ -421,7 +423,7 @@ done < <(find "$ROOT/init" "$ROOT"/{bin,sbin,usr/bin,usr/sbin} \
 # ---- what it carries that falcon-boot did not build ----
 #
 # The UKI ships in the release (tools/release/THIRD-PARTY.md), so beside it
-# goes where each part's source is: Fedora's kernel build, and the Debian
+# goes where each part's source is: Debian's kernel build, and the Debian
 # package of every file staged from this machine with its source version.
 SOURCES="$OUT/appliance-uki$SUFFIX.sources"
 deb_of() {      # deb_of PATH: "package:arch version source"
@@ -439,11 +441,11 @@ deb_of() {      # deb_of PATH: "package:arch version source"
     [[ -n "$p" ]] || { echo "ERROR: $f belongs to no package" >&2; exit 1; }
     printf '%s %s\n' "$p" "$(dpkg-query -W -f='${source:Version} ${source:Package}' "$p")"
 }
-KREL=${KVER%.*}
+KPKGVER=$(cat "$KDIR/version")
 {
     echo "# appliance-uki$SUFFIX.efi: what it carries that falcon-boot did not build."
-    echo "kernel Fedora kernel-core and kernel-modules-core $KREL ($FARCH):" \
-         "https://kojipkgs.fedoraproject.org/packages/kernel/${KREL%-*}/${KREL#*-}/src/"
+    echo "kernel Debian linux-image-$KVER, source linux $KPKGVER:" \
+         "https://snapshot.debian.org/package/linux/$KPKGVER/"
     for f in "${STAGED[@]}"; do deb_of "$f"; done | sort -u |
         while read -r pkg ver src; do
             echo "deb $pkg, source $src $ver: https://sources.debian.org/src/$src/"

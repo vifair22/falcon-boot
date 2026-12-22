@@ -147,6 +147,21 @@ static int next_cluster(exfat_vol *v, uint32_t cl, uint32_t *next)
     return EXFAT_OK;
 }
 
+/* Is cl, the index'th cluster of a chain walked one step at a time, one the
+ * chain has been through? The mark moves up to each power of two, so a loop
+ * is met within a few times round it, where a size alone lets it run for
+ * cluster_count steps and the boot sector can claim 2^32 of those. */
+static int chain_loops(exfat_mark *m, uint32_t cl, uint64_t index)
+{
+    if (cl == m->cluster)
+        return 1;
+    if (index >= 2u * m->index) {
+        m->cluster = cl;
+        m->index = index;
+    }
+    return 0;
+}
+
 /* The root has no directory entry anywhere, so nothing states its length: it
  * ends where its FAT chain ends. ~0 is the sentinel that switches the
  * iterator's bound off, leaving ENT_END or the end of the chain to stop it.
@@ -261,6 +276,7 @@ int exfat_file_open(exfat_vol *v, exfat_file *f, const exfat_dirent *e)
     f->valid_len = (e->valid_len > e->size) ? e->size : e->valid_len;
     f->cur_cluster = e->first_cluster;
     f->cur_index = 0;
+    f->mark.cluster = e->first_cluster;
     f->sec_buf_off = OFF_INVALID;
     return EXFAT_OK;
 }
@@ -290,6 +306,8 @@ static int file_cluster_at(exfat_file *f, uint64_t index, uint32_t *out)
     if (index < f->cur_index) {
         f->cur_cluster = f->first_cluster;
         f->cur_index = 0;
+        f->mark.cluster = f->first_cluster;
+        f->mark.index = 0;
     }
     while (f->cur_index < index) {
         uint32_t next;
@@ -299,6 +317,8 @@ static int file_cluster_at(exfat_file *f, uint64_t index, uint32_t *out)
             return rc;
         if (next == 0)
             return EXFAT_ERR_CORRUPT; /* chain shorter than the size claims */
+        if (chain_loops(&f->mark, next, f->cur_index + 1u))
+            return EXFAT_ERR_CORRUPT;
         f->cur_cluster = next;
         f->cur_index++;
     }
@@ -435,6 +455,8 @@ int exfat_file_extents(exfat_vol *v, const exfat_dirent *e,
     uint32_t cb;
     uint32_t cl;
     size_t need = 0;
+    exfat_mark mark = { 0, 0 };
+    uint64_t index = 0;
 
     if (v == (void *)0 || e == (void *)0 || count == (void *)0)
         return EXFAT_ERR_BAD_ARG;
@@ -473,6 +495,7 @@ int exfat_file_extents(exfat_vol *v, const exfat_dirent *e,
     }
 
     remaining = e->size;
+    mark.cluster = cl;
     while (remaining > 0) {
         uint64_t off = cluster_off(v, cl);
         uint64_t take = (remaining < cb) ? remaining : cb;
@@ -500,6 +523,8 @@ int exfat_file_extents(exfat_vol *v, const exfat_dirent *e,
             return rc;
         if (next == 0)
             return EXFAT_ERR_CORRUPT; /* chain shorter than the size claims */
+        if (chain_loops(&mark, next, ++index))
+            return EXFAT_ERR_CORRUPT;
         cl = next;
     }
     extent_emit(out, cap, &need, run_off, run_len);

@@ -97,6 +97,10 @@ static uint16_t g_e801_low;
 static e820_range g_keep_extra[VCD_KEEP_MAX];
 static unsigned   g_n_keep_extra;
 
+/* A second resident, directly below the virtual CD's block. */
+static uint32_t g_below_bytes;
+static void   (*g_below_install)(uint16_t seg);
+
 static vcd_extent g_ext[VCD_MAX_RUNS + 8u];
 static fs_extent  g_fsext[VCD_MAX_RUNS + 8u];
 static uint8_t    g_sector[2048];
@@ -124,6 +128,21 @@ void vcd_overlay_reset(void)
     g_append_cd = 0;
     g_redir_src = 0;
     g_redir_cd = 0;
+}
+
+void vcd_below(uint32_t bytes, void (*install)(uint16_t seg))
+{
+    g_below_bytes = bytes;
+    g_below_install = install;
+}
+
+/* Everything staged for one medium. */
+static void staged_reset(void)
+{
+    vcd_overlay_reset();
+    vcd_keep_reset();
+    g_below_bytes = 0;
+    g_below_install = 0;
 }
 
 int vcd_overlay_append(uint32_t phys, uint32_t n_cd)
@@ -243,13 +262,12 @@ static void write_spec(uint8_t *at, const elt_entry *e, uint16_t load_seg)
  * found, the map finished and carved, the resident written and the machine
  * handed over. `read` reads the medium by byte offset, in whole CD sectors.
  * Returns only on a refusal. */
-void (*vcd_before_handover)(const bios_disk *d);
-
 static int launch(bios_disk *d, const elt_entry *e, fs_read_fn read,
                   void *ctx, boot_result *r)
 {
     uint8_t *at;
     uint16_t seg;
+    uint16_t below = 0;
     uint16_t load_seg;
     uint32_t load_bytes;
     uint32_t old_vector;
@@ -294,6 +312,8 @@ static int launch(bios_disk *d, const elt_entry *e, fs_read_fn read,
                     "the virtual CD needs.";
         return -1;
     }
+    if (g_below_install != 0)
+        below = lowmem_segment(VCD_BYTES + g_below_bytes);
 
     /* The map finished before any of it is copied: the appended region
      * grows the medium, and the resident has to be handed the size it ends
@@ -347,8 +367,10 @@ static int launch(bios_disk *d, const elt_entry *e, fs_read_fn read,
         unsigned n_keep = 0;
         const e820_entry *first = e820_at(0);
 
-        keep[n_keep].base = (uint64_t)seg * 16u;
-        keep[n_keep].len = VCD_BYTES;
+        /* One range for both residents: the second ends where the first
+         * starts. */
+        keep[n_keep].base = (uint64_t)(below != 0 ? below : seg) * 16u;
+        keep[n_keep].len = VCD_BYTES + (below != 0 ? g_below_bytes : 0u);
         n_keep++;
         if (g_append_cd != 0) {
             keep[n_keep].base = g_append_phys;
@@ -455,8 +477,8 @@ static int launch(bios_disk *d, const elt_entry *e, fs_read_fn read,
     lowmem_take(seg);
     poke32(IVT_INT13, ((uint32_t)seg << 16) | (uint32_t)VCD_OFF_CODE);
     poke32(IVT_INT15, ((uint32_t)seg << 16) | (uint32_t)VCD_OFF_CODE15);
-    if (vcd_before_handover != 0)
-        vcd_before_handover(d);
+    if (below != 0)
+        g_below_install(below);
 
     /* Out through the stub, not straight to the boot image: what boot16
      * lands on has to still be there after the image is placed. */
@@ -468,8 +490,8 @@ static int launch(bios_disk *d, const elt_entry *e, fs_read_fn read,
     return -1;
 }
 
-int vcd_chainload(bios_disk *d, fs_vol *p2, const part_entry *p2part,
-                  const fs_dirent *iso, fs_file *isofile, boot_result *r)
+static int chainload(bios_disk *d, fs_vol *p2, const part_entry *p2part,
+                     const fs_dirent *iso, fs_file *isofile, boot_result *r)
 {
     elt_catalog cat;
     const elt_entry *e;
@@ -526,7 +548,16 @@ int vcd_chainload(bios_disk *d, fs_vol *p2, const part_entry *p2part,
     return launch(d, e, fs_file_read_cb, isofile, r);
 }
 
-int vcd_chainload_drive(bios_disk *d, uint64_t n_cd, boot_result *r)
+int vcd_chainload(bios_disk *d, fs_vol *p2, const part_entry *p2part,
+                  const fs_dirent *iso, fs_file *isofile, boot_result *r)
+{
+    int rc = chainload(d, p2, p2part, iso, isofile, r);
+
+    staged_reset();
+    return rc;
+}
+
+static int chainload_drive(bios_disk *d, uint64_t n_cd, boot_result *r)
 {
     elt_catalog cat;
     const elt_entry *e;
@@ -559,4 +590,12 @@ int vcd_chainload_drive(bios_disk *d, uint64_t n_cd, boot_result *r)
     if (rc != VCD_OK)
         return -1;
     return launch(d, e, bios_disk_read, d, r);
+}
+
+int vcd_chainload_drive(bios_disk *d, uint64_t n_cd, boot_result *r)
+{
+    int rc = chainload_drive(d, n_cd, r);
+
+    staged_reset();
+    return rc;
 }

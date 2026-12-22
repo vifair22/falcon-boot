@@ -418,7 +418,7 @@ case_method_efi() {
         "gpt:$WIN_DISK")"
     NEXT= NO_WIN_ENTRY=0 boot "$fw"
     wait_for "booting: Windows Boot Manager (disk $WIN_SHORT)" 90 || why="no ESP route page"
-    [[ -z "$why" ]] && { has "BitLocker will ask for the recovery key" || why="no BitLocker line"; }
+    [[ -z "$why" ]] && { wait_for "BitLocker will ask for the recovery key" 30 || why="no BitLocker line"; }
     [[ -z "$why" ]] && { wait_for "FALCON-STANDIN $BOOTMGFW" 30 || why="bootmgfw.efi did not start"; }
     [[ -z "$why" ]] && { wait_for "the image exited, status 0x0" 15 || why="no exit page"; }
     [[ -z "$why" ]] && has "restarting into it" && why="it went through BootNext"

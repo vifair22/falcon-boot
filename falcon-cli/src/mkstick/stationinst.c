@@ -58,6 +58,7 @@
 #include <mkstick/keys.h>
 #include <mkstick/mkstick.h>
 #include <mkstick/pass.h>
+#include <mkstick/shelfkey.h>
 #include <mkstick/shimname.h>
 
 #include <crypto/crypto.h>
@@ -82,7 +83,6 @@
 
 #define STAGE_MAX  ((size_t)4 * 1024 * 1024)
 #define INI_MAX    8192u
-#define SHELF_KEY_MAX ((size_t)64 * 1024)
 
 static const cli_opt install_opts[] = {
     { "arch", CLI_OPT_VALUE, 0, "<x64|aa64>",
@@ -335,8 +335,7 @@ static void shelf_probe(shelf_ref *sh)
 }
 
 /* The shelf's contents, through core's LUKS2 and ext4 as the loaders read
- * it: the UKIs it offers, and the MOK pair when `keydir` is given. A LUKS2
- * shelf needs the passphrase. */
+ * it: the UKIs it offers. A LUKS2 shelf needs the passphrase. */
 typedef struct {
     disk_io          io;
     luks_vol         vol;
@@ -345,32 +344,7 @@ typedef struct {
     fs_vol           fs;
     char             json[LUKS_JSON_CAP];
     shelf_list       list;
-    fs_dir           scratch;
-    fs_file          file;
-    uint8_t          buf[SHELF_KEY_MAX];
 } shelf_read_ctx;
-
-static cli_status shelf_copy(shelf_read_ctx *c, const char *path,
-                             const char *dst, mode_t mode)
-{
-    fs_dirent ent;
-    cli_status rc;
-
-    uint64_t size;
-
-    if (fs_lookup(&c->fs, path, &c->scratch, &ent) != FS_OK || ent.is_dir ||
-        fs_file_open(&c->fs, &c->file, &ent) != FS_OK)
-        return set_error(CLI_ERR_NOTFOUND, "the shelf has no %s", path);
-    size = fs_file_size(&c->file);
-    if (size == 0u || size > sizeof c->buf)
-        return set_error(CLI_ERR_INVALID, "%s on the shelf is not a key or "
-                         "certificate", path);
-    if (fs_file_read(&c->file, 0, size, c->buf) != FS_OK)
-        return set_error(CLI_ERR_IO, "reading %s off the shelf", path);
-    rc = util_write_file(dst, c->buf, (size_t)size, mode);
-    crypto_wipe(c->buf, sizeof c->buf);
-    return rc;
-}
 
 /* An argon2id keyslot's memory: the install runs on a machine with a
  * libc, so it is malloc's. */
@@ -390,7 +364,7 @@ static void kdf_put(void *ctx, void *mem, uint32_t kib)
 static const luks_kdf_mem kdf_mem = { kdf_get, kdf_put, NULL, NULL, NULL };
 
 static cli_status shelf_read(const shelf_ref *sh, const mks_pass *pass,
-                             stn_scan *s, const char *keydir)
+                             stn_scan *s)
 {
     static shelf_read_ctx c;
     const fs_ops *ops;
@@ -398,7 +372,6 @@ static cli_status shelf_read(const shelf_ref *sh, const mks_pass *pass,
     fs_read_fn read = disk_io_read;
     void *ctx = &c.io;
     uint32_t slot = 0;
-    char dst[MKS_PATH_MAX];
     size_t u;
     cli_status rc = CLI_OK;
 
@@ -458,15 +431,6 @@ static cli_status shelf_read(const shelf_ref *sh, const mks_pass *pass,
                            (const char *)name);
             s->n_found++;
         }
-    }
-    if (keydir != NULL) {
-        rc = util_join(dst, sizeof dst, keydir, "falcon-mok.key");
-        if (rc == CLI_OK)
-            rc = shelf_copy(&c, "/" MKS_P3_KEY_NAME, dst, 0600);
-        if (rc == CLI_OK)
-            rc = util_join(dst, sizeof dst, keydir, "falcon-mok.crt");
-        if (rc == CLI_OK)
-            rc = shelf_copy(&c, "/" MKS_P3_CERT_NAME, dst, 0644);
     }
 out:
     shelf_wipe(&c.list);
@@ -1642,6 +1606,7 @@ static cli_status install_run(const cli_args *a)
     shelf_ref shelf;
     mks_pass pass;
     mok_keys keys;
+    shelf_key sk;
     stn_disk *td;
     int fw_made = -1;
     size_t i;
@@ -1651,6 +1616,9 @@ static cli_status install_run(const cli_args *a)
     memset(&shelf, 0, sizeof shelf);
     memset(&pass, 0, sizeof pass);
     memset(&keys, 0, sizeof keys);
+    memset(&sk, 0, sizeof sk);
+    sk.key_fd = -1;
+    sk.cert_fd = -1;
     p.esp = -1;
     (void)setenv("MTOOLS_SKIP_CHECK", "1", 1);
 
@@ -1895,8 +1863,7 @@ static cli_status install_run(const cli_args *a)
         goto out;
     }
     if (shelf.set && (!shelf.luks || pass.len > 0u)) {
-        rc = shelf_read(&shelf, &pass, &s,
-                        (p.uefi && key == NULL) ? keydir : NULL);
+        rc = shelf_read(&shelf, &pass, &s);
         if (rc != CLI_OK)
             goto out;
     } else if (shelf.set) {
@@ -1905,9 +1872,14 @@ static cli_status install_run(const cli_args *a)
     }
     if (p.uefi) {
         rc = mok_paths(&keys, keydir);
-        if (rc == CLI_OK && key != NULL) {
-            (void)snprintf(keys.key, sizeof keys.key, "%s", key);
-            (void)snprintf(keys.crt, sizeof keys.crt, "%s", cert);
+        if (rc == CLI_OK && key == NULL)
+            rc = shelf_key_open(&sk, shelf.disk, shelf.off, shelf.len,
+                                shelf.luks, &pass);
+        if (rc == CLI_OK) {
+            (void)snprintf(keys.key, sizeof keys.key, "%s",
+                           key != NULL ? key : sk.k.key);
+            (void)snprintf(keys.crt, sizeof keys.crt, "%s",
+                           key != NULL ? cert : sk.k.crt);
         }
         if (rc == CLI_OK)
             rc = proc_runl_quiet("openssl", "x509", "-in", keys.crt,
@@ -2120,8 +2092,11 @@ static cli_status install_run(const cli_args *a)
                             1);
     }
     for (i = 1; i < s.n_disks && rc == CLI_OK; i++) {
-        if (s.disks[i].needs_sig)
-            rc = backup_add(&bk, s.disks[i].d.path, STN_RUN_SIG, 0, 1);
+        if (!s.disks[i].needs_sig)
+            continue;
+        rc = backup_add(&bk, s.disks[i].d.path, STN_RUN_SIG, 0, 1);
+        if (rc == CLI_OK)
+            bk.runs[bk.n_runs - 1u].sig = s.disks[i].new_sig;
     }
     if (rc == CLI_OK)
         rc = backup_write(&bk, backup, cli_flag(a, "force"));
@@ -2189,6 +2164,7 @@ static cli_status install_run(const cli_args *a)
 
 out:
     pass_wipe(&pass);
+    shelf_key_close(&sk);
     while (cleanup_depth() > 0u) {
         cli_status crc = cleanup_pop();
 

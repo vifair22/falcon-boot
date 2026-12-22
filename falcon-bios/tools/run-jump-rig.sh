@@ -95,6 +95,9 @@
 #             stick's loader (`mkstick station install --bios --legacy` on
 #             an image with one FAT32 partition): Escape on the station's
 #             menu, which runs on top of jump's resident, is its INT 18h
+#   usb-back  the usb route with neither a stick nor a keyboard on an OHCI:
+#             it comes back with the controller stopped, judged by the
+#             frame number the controller writes to memory standing still
 #   kbd-giveup  the usb route with a usb-kbd and no stick: the route comes
 #             back with the keyboard up, and the keyboard alone answers the
 #             failure page (Enter) and then jump's menu (Escape, its INT
@@ -373,6 +376,11 @@ kbd_case() {  # kbd_case CASE FOUND MENU QEMU-ARGS...
 
 # Waits until serial carries PATTERN (grep -E) at least N times, or QEMU
 # has gone. Nonzero when it timed out.
+monitor_ask() { # monitor_ask COMMAND: and its answer
+    echo "$1" | socat -t 0.3 - UNIX-CONNECT:"$R/mon.sock" 2>/dev/null |
+        tr -d '\r'
+}
+
 wait_count() { # wait_count PATTERN N QEMU-PID
     local i
     for ((i = 0; i < TIMEOUT * 10; i++)); do
@@ -382,6 +390,55 @@ wait_count() { # wait_count PATTERN N QEMU-PID
         sleep 0.1
     done
     return 1
+}
+
+# The usb route with only a tablet on an OHCI. While that controller runs it
+# writes its frame number at 0x80 of the block its HcHCCA register names, in
+# the module's slot, a thousand times a second; the monitor reads the word
+# twice. Stopped it stands still at the last frame of the probe, not at zero.
+hcca_word() { # hcca_word: the frame number in memory, hex
+    local bar hcca
+
+    bar=$(monitor_ask 'info pci' | grep -A12 'PCI device 106b:003f' |
+        sed -n 's/.*BAR0: 32 bit memory at \(0x[0-9a-f]*\).*/\1/p' | head -1)
+    [[ -n $bar ]] || return 0
+    hcca=$(monitor_ask "xp /1wx $(printf '0x%x' $((bar + 0x18)))" |
+        sed -n 's/.*: \(0x[0-9a-f]*\).*/\1/p' | tail -1)
+    [[ -n $hcca && $((hcca)) -ne 0 ]] || return 0
+    monitor_ask "xp /1hx $(printf '0x%x' $((hcca + 0x80)))" |
+        sed -n 's/.*: \(0x[0-9a-f]*\).*/\1/p' | tail -1
+}
+
+usb_back_case() {
+    local qpid a b
+
+    floppy usb
+    cp build/test-bios.img "$R/disk.img"
+    rm -f "$R/serial.log" "$R/mon.sock"
+    "$QEMU" -L /usr/share/qemu -machine pc -cpu pentium3 -m 128 \
+        -display none -boot a \
+        -drive if=floppy,format=raw,file="$R/jump.img" \
+        -drive file="$R/disk.img",format=raw,if=ide,index=0 \
+        -serial file:"$R/serial.log" \
+        -monitor unix:"$R/mon.sock",server,nowait \
+        -device pci-ohci,id=hc -device usb-tablet,bus=hc.0,port=1 \
+        >/dev/null 2>&1 &
+    qpid=$!
+    wait_count 'failed while' 1 "$qpid" || true
+    sleep 1
+    a=$(hcca_word)
+    sleep 0.5
+    b=$(hcca_word)
+    monitor quit
+    wait "$qpid" 2>/dev/null || true
+    log_text > "$R/serial.txt"
+    judge usb-back 'USB: OHCI stopped, 1 of 1' 'there is no USB storage'
+    if [[ -n $a && $((a)) -ne 0 && $a == "$b" ]]; then
+        echo "PASS  usb-back  the frame number in memory stands at $a"
+    else
+        echo "FAIL  usb-back  the frame number in memory: ${a:-?}, then ${b:-?}"
+        FAILED=1
+    fi
 }
 
 # The usb route with only a usb-kbd on the UHCI, no stick: it comes back
@@ -433,6 +490,7 @@ kbd_back_case() { # kbd_back_case CASE
     log_text > "$R/serial.txt"
     if [[ $c == kbd-giveup ]]; then
         judge kbd-giveup 'keyboards are released' 'a keyboard on root port' \
+            'USB: UHCI stopped, 1 of 1' \
             'there is no USB storage' 'keyboards stay up' \
             'returning to firmware'
     else
@@ -519,7 +577,7 @@ CASES=("$@")
            usb-hub-stick cf cf3v cf48 cf-rom cf-io cf-nobar
            giveup
            mem s2crc s3crc stick3crc modcrc chs menu kbd kbd-hub kbd-hub2
-           kbd-ehci kbd-legacy kbd-giveup kbd-hdd)
+           kbd-ehci kbd-legacy usb-back kbd-giveup kbd-hdd)
 
 for c in "${CASES[@]}"; do
     case $c in
@@ -798,6 +856,7 @@ for c in "${CASES[@]}"; do
             -device usb-kbd,bus=hc.0,port=2
         rm -f "$R/legacy.img"
         ;;
+    usb-back) usb_back_case ;;
     kbd-giveup|kbd-hdd) kbd_back_case "$c" ;;
     mem)
         if [[ -z "${MEMTEST:-}" ]]; then

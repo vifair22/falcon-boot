@@ -131,7 +131,8 @@ BIOS_MOD_swap    := $(BIOS)/mbr/swap.c
 BIOS_MOD_chain   := $(BIOS)/mbr/chain.c $(BIOS)/mbr/vbrcore.c $(CORE_VBR) \
 	$(BIOS_MOD_swap)
 BIOS_MOD_jumpini := $(BIOS)/jump/jumpini.c
-BIOS_MOD_jmod    := $(BIOS)/jump/jmod.c $(BIOS)/jump/jmodload.c $(BIOS)/jump/jres.c
+BIOS_MOD_jmod    := $(BIOS)/jump/jmod.c $(BIOS)/jump/jmodload.c $(BIOS)/jump/jres.c \
+	$(BIOS)/hw/usb/hcstop.c  # the USB modules' controllers, stopped
 # The CD, USB and CF routes through those drivers (DESIGN Sections 13.6 and
 # 12.10), for jump and station-legacy alike; each app keeps its own menu.
 BIOS_MOD_jroutes := $(BIOS)/jump/routes.c
@@ -601,6 +602,11 @@ $(BIOS_NOBAR): $(BIOS_OBJ)/falcon-bios/tools/nobar.o $(BIOS)/start/bios.ld
 test-station-bios: station $(BIOS_RIGBOOT) $(BIOS_TICKSTOP) $(BIOS_NOFONT_ROM) $(MKSTICK)
 	falcon-bios/tools/run-station-rig.sh
 
+# What one boot off the virtual CD leaves for the next, and the memory map
+# the medium is handed (DESIGN Section 11.3.8), under SeaBIOS.
+test-bios-chain: $(BIOS_GPT_IMG) $(BIOS_PROBE_ISO) $(MKSTICK)
+	falcon-bios/tools/run-chain-rig.sh
+
 # The BIOS station in front of real systems (DESIGN Section 12.11): the
 # fixture disks of tools/fixtures/README.md (FreeDOS, Windows 98 SE, Windows
 # 95 when there is one) with the station installed by `mkstick station
@@ -618,5 +624,5 @@ test-station-fixtures: station $(MKSTICK)
 test-devlink: all bios cli payload
 	falcon-bios/tools/run-devlink-rig.sh
 
-.PHONY: test-bios-img test-bios-probe test-station-bios test-station-fixtures \
+.PHONY: test-bios-img test-bios-probe test-bios-chain test-station-bios test-station-fixtures \
 	test-devlink
