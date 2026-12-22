@@ -1197,6 +1197,7 @@ static cli_status create_build(const cli_args *a, const mks_pass *given)
     size_t i;
 
     memset(&pass, 0, sizeof pass);
+    memset(&keys, 0, sizeof keys);
     memset(&plan, 0, sizeof plan);
 
     rc = mkstick_guid_selfcheck();
@@ -1285,8 +1286,8 @@ static cli_status create_build(const cli_args *a, const mks_pass *given)
          * first byte is written, because the one that matters is a refusal:
          * with no encrypted shelf the private key has nowhere on the stick to
          * live, so it must have somewhere on the HOST to live or it dies with
-         * the temporary directory this command shreds on the way out, and the
-         * stick can never be given another signed UKI. */
+         * this process, whose memory holds the only copy, and the stick can
+         * never be given another signed UKI. */
         if (key_out == NULL)
             return set_error(CLI_ERR_USAGE,
                              "--p3-plain leaves the MOK private key nowhere "
@@ -1479,6 +1480,8 @@ static cli_status create_build(const cli_args *a, const mks_pass *given)
         goto out;
 
     rc = mok_paths(&keys, keydir);
+    if (rc == CLI_OK)
+        rc = mok_key_in_memory(&keys);
     if (rc != CLI_OK)
         goto out;
     if (key_in != NULL)
@@ -1551,6 +1554,7 @@ static cli_status create_build(const cli_args *a, const mks_pass *given)
 
 out:
     pass_wipe(&pass);
+    mok_key_close(&keys);
 
     /* Unwind in order: mnt dir, key dir (shredded), loop device. cleanup_pop
      * reports its own failures; a successful build that cannot release its
