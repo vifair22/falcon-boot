@@ -366,6 +366,95 @@ static void test_kv_line(void **state)
     assert_int_equal(wj_kv_line(line, &key, NULL), 0);
 }
 
+/* ---- what the driver serves ---- */
+
+typedef struct {
+    uint64_t bad_from;      /* reads touching [bad_from, bad_to) fail */
+    uint64_t bad_to;
+    unsigned reads;
+} patdisk;
+
+/* A disk whose every byte is its offset's low byte, plus one. */
+static int pat_read(void *ctx, uint64_t off, uint32_t len, void *buf)
+{
+    patdisk *d = ctx;
+    uint8_t *b = buf;
+    uint32_t i;
+
+    d->reads++;
+    if (off < d->bad_to && off + len > d->bad_from)
+        return -1;
+    for (i = 0; i < len; i++)
+        b[i] = (uint8_t)(off + i + 1u);
+    return 0;
+}
+
+static void test_serve(void **state)
+{
+    /* Two runs that meet, a gap, a third. */
+    static const wj_extent ext[] = {
+        { 0, 10000, 4096 }, { 4096, 50001, 4096 }, { 12288, 90002, 2048 },
+    };
+    patdisk d = { 0, 0, 0 };
+    uint8_t b[16384];
+    uint32_t i;
+
+    (void)state;
+    memset(b, 0xEE, sizeof b);
+    assert_int_equal(wj_serve(ext, 3, 0, sizeof b, pat_read, &d, b), WJ_OK);
+    for (i = 0; i < sizeof b; i++) {
+        uint8_t want = i < 4096u ? (uint8_t)(10000u + i + 1u)
+                       : i < 8192u ? (uint8_t)(50001u + (i - 4096u) + 1u)
+                       : i < 12288u ? 0
+                       : i < 14336u ? (uint8_t)(90002u + (i - 12288u) + 1u)
+                                    : 0;
+
+        assert_int_equal(b[i], want);
+    }
+    assert_int_equal(d.reads, 3);
+
+    /* Inside a run, and past every run. */
+    assert_int_equal(wj_serve(ext, 3, 6144, 2048, pat_read, &d, b), WJ_OK);
+    assert_int_equal(b[0], (uint8_t)(50001u + 2048u + 1u));
+    assert_int_equal(wj_serve(ext, 3, 1u << 20, 2048, pat_read, &d, b), WJ_OK);
+    assert_int_equal(b[0], 0);
+    assert_int_equal(wj_serve(NULL, 0, 0, 2048, pat_read, &d, b), WJ_OK);
+
+    /* A sector the disk cannot read fails the read that needs it, whichever
+     * run it is in, and no other. */
+    d.bad_from = 50001 + 2048;
+    d.bad_to = d.bad_from + 512;
+    assert_int_equal(wj_serve(ext, 3, 0, sizeof b, pat_read, &d, b),
+                     WJ_ERR_IO);
+    assert_int_equal(wj_serve(ext, 3, 6144, 2048, pat_read, &d, b),
+                     WJ_ERR_IO);
+    assert_int_equal(wj_serve(ext, 3, 4096, 2048, pat_read, &d, b), WJ_OK);
+    assert_int_equal(wj_serve(ext, 3, 8192, 8192, pat_read, &d, b), WJ_OK);
+
+    assert_int_equal(wj_serve(ext, 3, UINT64_MAX - 100, 2048, pat_read, &d, b),
+                     WJ_ERR_BAD_ARG);
+}
+
+/* Requests whose sums wrap to something that looks like it fits. */
+static void test_driver_requests(void **state)
+{
+    (void)state;
+    assert_true(wj_write_fits(0, 2048, 4096, 2048));
+    assert_true(wj_write_fits(2048, 2048, 4096, 4000));
+    assert_false(wj_write_fits(2049, 2048, 4096, 2048));
+    assert_false(wj_write_fits(0, 2048, 4096, 2047));
+    assert_false(wj_write_fits(UINT64_MAX - 1023, 2048, 4096, 2048));
+    assert_false(wj_write_fits(4096, UINT64_MAX - 15, 8192, 2048));
+
+    assert_true(wj_backing_fits(40, 2, 40 + 48));
+    assert_false(wj_backing_fits(40, 2, 40 + 47));
+    assert_false(wj_backing_fits(41, 1, 1000));
+    assert_false(wj_backing_fits(40, 0, 1000));
+    assert_false(wj_backing_fits(40, 1, 39));
+    /* 24 times this is 8 in 32 bits. */
+    assert_false(wj_backing_fits(0, 0x0AAAAAABu, 64));
+}
+
 int run_winjumpcore_tests(void)
 {
     const struct CMUnitTest tests[] = {
@@ -376,6 +465,8 @@ int run_winjumpcore_tests(void)
         cmocka_unit_test(test_backing_nospace),
         cmocka_unit_test(test_backing_bad_args),
         cmocka_unit_test(test_kv_line),
+        cmocka_unit_test(test_serve),
+        cmocka_unit_test(test_driver_requests),
     };
     return cmocka_run_group_tests_name("winjumpcore", tests, NULL, NULL);
 }

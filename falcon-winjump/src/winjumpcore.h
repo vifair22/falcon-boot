@@ -49,7 +49,8 @@ enum {
     WJ_ERR_BAD_ARG = -1,
     WJ_ERR_NOSPACE = -2,   /* the output extent array is too small */
     WJ_ERR_NOMATCH = -3,   /* not the disk that holds the map's library */
-    WJ_ERR_FORMAT  = -4    /* not a map this reads */
+    WJ_ERR_FORMAT  = -4,   /* not a map this reads */
+    WJ_ERR_IO      = -5    /* the disk did not give the bytes */
 };
 
 /* A raw disk read as Windows allows one: `len` bytes at byte offset `off`,
@@ -82,6 +83,21 @@ int wj_disk_holds(const extmap_hdr *hdr, wj_sector_read read, void *ctx,
  * than cap. Pure. */
 int wj_backing_extents(const extmap_hdr *hdr, const uint8_t *map, size_t map_len,
                        wj_extent *out, uint32_t cap, uint32_t *n);
+
+/* `len` bytes of the medium at `off`, read from the disk behind `read` by
+ * the `n` runs of `ext`. Bytes no run holds are zeros, as a disc's padding
+ * reads. WJ_ERR_IO when a read of the disk fails, with `out` then not the
+ * medium's bytes; WJ_ERR_BAD_ARG when the range runs past 2^64. */
+int wj_serve(const wj_extent *ext, uint32_t n, uint64_t off, uint32_t len,
+             wj_sector_read read, void *ctx, uint8_t *out);
+
+/* The driver's requests, whose counts and lengths the caller chose. `in` is
+ * the bytes that follow the request's header. Does a write of `length` bytes
+ * at `offset` lie inside a medium of `size`, with its bytes all there? */
+int wj_write_fits(uint64_t offset, uint64_t length, uint64_t size,
+                  uint32_t in);
+/* Are a path of `path_bytes` UTF-16 bytes and `count` runs all there? */
+int wj_backing_fits(uint32_t path_bytes, uint32_t count, uint32_t in);
 
 /* One line of a key=value file (falcon-winjump.cfg, windows.cfg), split in
  * place: blanks around the key and the value are dropped, and a blank line,

@@ -206,65 +206,51 @@ static KSEMAPHORE g_qsem;
 static PVOID      g_thread;
 static BOOLEAN    g_stop;
 
-/* Reads `len` bytes at absolute disk byte offset `off` into `buf`, a nonpaged
- * pool buffer, with ZwReadFile on the synchronous disk handle: it builds the
- * lower IRP and MDL itself, unlike a hand-rolled IoBuildSynchronousFsdRequest,
- * which faulted forwarding a mapped MDL. `off` and `len` are sector-aligned
- * (CDFS/UDFS read 2048-aligned, extents are sector-aligned), so no read-modify
- * is needed on a 512-byte-sector disk. PASSIVE_LEVEL only, where the servicing
- * thread runs. */
-static NTSTATUS disk_read(ULONGLONG off, ULONG len, PUCHAR buf)
+/* A raw read of an open disk for winjumpcore: `len` bytes at absolute byte
+ * offset `off` into `buf`, with ZwReadFile on a synchronous handle. It builds
+ * the lower IRP and MDL itself, unlike a hand-rolled
+ * IoBuildSynchronousFsdRequest, which faulted forwarding a mapped MDL. Both
+ * are whole sectors: wj_disk_holds hands down nothing else, CDFS and UDFS
+ * read 2048-aligned and the extents are sector-aligned. PASSIVE_LEVEL only. */
+static int disk_sector_read(void *ctx, uint64_t off, uint32_t len, void *buf)
 {
+    HANDLE h = *(HANDLE *)ctx;
     IO_STATUS_BLOCK iosb;
     LARGE_INTEGER at;
 
     at.QuadPart = (LONGLONG)off;
-    return ZwReadFile(g_disk_handle, NULL, NULL, NULL, &iosb, buf, len, &at,
-                      NULL);
+    if (!NT_SUCCESS(ZwReadFile(h, NULL, NULL, NULL, &iosb, buf, len, &at,
+                               NULL)) ||
+        iosb.Information != len)
+        return -1;
+    return 0;
 }
 
 /* Serves `len` bytes of the medium at `off` into `dst`. From the raw-disk
  * extents when they are set, else from the pool buffer, zero-filling any gap
  * between extents and any read past the medium's end (a pressed CD answers its
- * padding). The seam both backings meet at. */
-static void backing_read(ULONGLONG off, ULONG len, PUCHAR dst)
+ * padding). The seam both backings meet at.
+ *
+ * A read the disk fails is the caller's failure, as a drive's is: setup
+ * retries it or says which file it could not copy. The disk's own status is
+ * not passed on, because some (STATUS_VERIFY_REQUIRED) ask the filesystem to
+ * do something about this device rather than the disk. */
+static NTSTATUS backing_read(ULONGLONG off, ULONG len, PUCHAR dst)
 {
     if (g_disk_handle != NULL) {
         PUCHAR bounce = ExAllocatePoolWithTag(NonPagedPool, len, 'DVaF');
-        ULONG done = 0;
+        int rc;
 
-        if (bounce == NULL) {
-            RtlZeroMemory(dst, len);
-            return;
-        }
-        while (done < len) {
-            ULONG i, run = 0;
-            ULONGLONG here = off + done;
-            ULONGLONG disk_off = 0;
-
-            for (i = 0; i < g_ext_count; i++) {
-                struct falcon_vdisk_extent *e = &g_ext[i];
-
-                if (here >= e->iso_offset && here < e->iso_offset + e->length) {
-                    ULONGLONG left = e->iso_offset + e->length - here;
-                    ULONG want = len - done;
-
-                    run = (ULONG)(left < want ? left : want);
-                    disk_off = e->disk_offset + (here - e->iso_offset);
-                    break;
-                }
-            }
-            if (run == 0) {                 /* a gap, or past the last extent */
-                RtlZeroMemory(bounce + done, len - done);
-                break;
-            }
-            if (!NT_SUCCESS(disk_read(disk_off, run, bounce + done)))
-                RtlZeroMemory(bounce + done, run);
-            done += run;
-        }
-        RtlCopyMemory(dst, bounce, len);
+        if (bounce == NULL)
+            return STATUS_INSUFFICIENT_RESOURCES;
+        rc = wj_serve((const wj_extent *)g_ext, g_ext_count, off, len,
+                      disk_sector_read, &g_disk_handle, bounce);
+        if (rc == WJ_OK)
+            RtlCopyMemory(dst, bounce, len);
         ExFreePoolWithTag(bounce, 'DVaF');
-        return;
+        return rc == WJ_OK ? STATUS_SUCCESS
+               : rc == WJ_ERR_IO ? STATUS_IO_DEVICE_ERROR
+                                 : STATUS_INVALID_PARAMETER;
     }
 
     {
@@ -279,6 +265,7 @@ static void backing_read(ULONGLONG off, ULONG len, PUCHAR dst)
         if (got < len)
             RtlZeroMemory(dst + got, len - got);
     }
+    return STATUS_SUCCESS;
 }
 
 /* Drops the disk reference and the extent map. */
@@ -346,6 +333,7 @@ static void serve_read(PIRP irp)
     ULONG len = io->Parameters.Read.Length;
     ULONGLONG off = (ULONGLONG)io->Parameters.Read.ByteOffset.QuadPart;
     PUCHAR dst;
+    NTSTATUS st;
 
     if (len == 0) {
         complete(irp, STATUS_SUCCESS, 0);
@@ -362,7 +350,11 @@ static void serve_read(PIRP irp)
      * found yet. Signalled at once on the winjump path (SET_BACKING). At
      * PASSIVE on this thread, so it does not stall the boot-start sequence. */
     KeWaitForSingleObject(&g_backing_ready, Executive, KernelMode, FALSE, NULL);
-    backing_read(off, len, dst);
+    st = backing_read(off, len, dst);
+    if (!NT_SUCCESS(st)) {
+        complete(irp, st, 0);
+        return;
+    }
     edits_apply(off, len, dst);
     complete(irp, STATUS_SUCCESS, len);
 }
@@ -503,22 +495,6 @@ static NTSTATUS open_physical_disk(unsigned n, PHANDLE out)
                         FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN,
                         FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE,
                         NULL, 0);
-}
-
-/* A raw read of an open disk for winjumpcore's match: whole sectors, which
- * is what wj_disk_holds hands down. */
-static int disk_sector_read(void *ctx, uint64_t off, uint32_t len, void *buf)
-{
-    HANDLE h = *(HANDLE *)ctx;
-    IO_STATUS_BLOCK iosb;
-    LARGE_INTEGER at;
-
-    at.QuadPart = (LONGLONG)off;
-    if (!NT_SUCCESS(ZwReadFile(h, NULL, NULL, NULL, &iosb, buf, len, &at,
-                               NULL)) ||
-        iosb.Information != len)
-        return -1;
-    return 0;
 }
 
 /* A symbolic link's target, into buf. */
@@ -711,6 +687,8 @@ static NTSTATUS ctl_ioctl(PIRP irp, PIO_STACK_LOCATION io)
 
         if (in < sizeof *g)
             return complete(irp, STATUS_BUFFER_TOO_SMALL, 0);
+        if (g->iso_bytes == 0 || g->iso_bytes != (SIZE_T)g->iso_bytes)
+            return complete(irp, STATUS_INVALID_PARAMETER, 0);
         if (g_pool != NULL)
             ExFreePoolWithTag(g_pool, 'DVaF');
         g_size = g->iso_bytes;
@@ -727,8 +705,9 @@ static NTSTATUS ctl_ioctl(PIRP irp, PIO_STACK_LOCATION io)
 
         if (in < sizeof *w)
             return complete(irp, STATUS_BUFFER_TOO_SMALL, 0);
-        if (g_pool == NULL || w->offset + w->length > g_size ||
-            in < sizeof *w + w->length)
+        if (g_pool == NULL ||
+            !wj_write_fits(w->offset, w->length, g_size,
+                           in - (ULONG)sizeof *w))
             return complete(irp, STATUS_INVALID_PARAMETER, 0);
         RtlCopyMemory(g_pool + w->offset, (const UCHAR *)buf + sizeof *w,
                       (SIZE_T)w->length);
@@ -737,7 +716,7 @@ static NTSTATUS ctl_ioctl(PIRP irp, PIO_STACK_LOCATION io)
     if (code == IOCTL_FALCON_VDISK_SET_BACKING) {
         const struct falcon_vdisk_backing *b = buf;
         const UCHAR *p = (const UCHAR *)buf + sizeof *b;
-        ULONG need, ext_bytes;
+        ULONG ext_bytes;
         UNICODE_STRING disk;
         OBJECT_ATTRIBUTES oa;
         IO_STATUS_BLOCK iosb;
@@ -746,10 +725,10 @@ static NTSTATUS ctl_ioctl(PIRP irp, PIO_STACK_LOCATION io)
 
         if (in < sizeof *b)
             return complete(irp, STATUS_BUFFER_TOO_SMALL, 0);
-        ext_bytes = b->extent_count * (ULONG)sizeof(struct falcon_vdisk_extent);
-        need = (ULONG)sizeof *b + b->path_bytes + ext_bytes;
-        if (in < need || b->extent_count == 0 || (b->path_bytes & 1) != 0)
+        if (!wj_backing_fits(b->path_bytes, b->extent_count,
+                             in - (ULONG)sizeof *b))
             return complete(irp, STATUS_INVALID_PARAMETER, 0);
+        ext_bytes = b->extent_count * (ULONG)sizeof(struct falcon_vdisk_extent);
 
         disk.Length = b->path_bytes;
         disk.MaximumLength = b->path_bytes;
