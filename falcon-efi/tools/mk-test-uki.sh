@@ -80,7 +80,7 @@ MOK_CRT=build/mok-test/falcon-test-mok.crt
 
 CMDLINE="console=$CONSOLE,115200 console=tty0 panic=10 rd.systemd.unit=none"
 
-for t in bsdtar cpio "${CC_INIT[0]}" ukify; do
+for t in bsdtar cpio xz "${CC_INIT[0]}" ukify; do
     command -v "$t" >/dev/null 2>&1 || {
         echo "ERROR: $t not found" >&2
         exit 1
@@ -122,6 +122,15 @@ echo "   kernel: $KERNEL ($(stat -c%s "$KERNEL") bytes)"
 echo "== building the fixture init"
 "${CC_INIT[@]}" -std=c11 -O2 -static -Wall -Wextra -o "$WORK/root/init" \
     falcon-efi/tools/uki-init/init.c
+
+# The timing cases read efivarfs, which Debian's kernel has as a module. A
+# kernel fetched by tools/fetch-debian-kernel.sh has its module tree beside
+# it; the module goes in decompressed, its signature still appended.
+EFIVARFS_KO=$(dirname "$KERNEL")/modules/kernel/fs/efivarfs/efivarfs.ko.xz
+if [[ -f "$EFIVARFS_KO" ]]; then
+    xz -dc "$EFIVARFS_KO" > "$WORK/root/efivarfs.ko"
+    echo "   efivarfs.ko from $(dirname "$KERNEL")/modules"
+fi
 
 # Uncompressed newc. The kernel sniffs each initramfs segment for a compression
 # magic and takes it raw when there is none, and an extra megabyte costs
