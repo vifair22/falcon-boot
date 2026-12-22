@@ -3,6 +3,7 @@
 #include <start/bios.h>
 #include <jump/jres.h>
 #include <mem/lowmem.h>
+#include <hw/usb/hcstop.h>
 
 #include <lib/string.h>
 
@@ -258,12 +259,25 @@ uint8_t jres_drive(void)
 uint8_t jres_release(void)
 {
     uint16_t seg = found();
+    uint32_t b = (uint32_t)seg * 16u;
     uint8_t drive;
+    unsigned i;
 
     if (seg == 0)
         return 0;
-    drive = peek8((uint32_t)seg * 16u + JRES_OFF_DRIVE);
+    drive = peek8(b + JRES_OFF_DRIVE);
     release(seg);
+    /* The modules behind it have nobody left to answer for, and a USB one's
+     * controllers still run in memory the next system is about to own. */
+    if (drive != 0)
+        hcstop_entry(peek32(b + JRES_OFF_ENTRY));
+    for (i = 0; i < peek8(b + JRES_OFF_NKBD) && i < JRES_KBD_MAX; i++) {
+        uint32_t kbd = peek32(b + JRES_OFF_KBD + i * 4u);
+
+        if (drive == 0 || kbd / JMOD_SLOT_BYTES !=
+                          peek32(b + JRES_OFF_ENTRY) / JMOD_SLOT_BYTES)
+            hcstop_entry(kbd);
+    }
     if (seg == g_seg)
         g_seg = 0;
     if (drive != 0) {
@@ -273,7 +287,7 @@ uint8_t jres_release(void)
         bios_puts("falcon-bios: released falcon jump's keyboard resident");
     }
     bios_puts(" at ");
-    bios_put_hex64((uint64_t)seg * 16u);
+    bios_put_hex64(b);
     bios_puts("\n");
     return drive;
 }

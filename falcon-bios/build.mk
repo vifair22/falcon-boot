@@ -131,7 +131,8 @@ BIOS_MOD_swap    := $(BIOS)/mbr/swap.c
 BIOS_MOD_chain   := $(BIOS)/mbr/chain.c $(BIOS)/mbr/vbrcore.c $(CORE_VBR) \
 	$(BIOS_MOD_swap)
 BIOS_MOD_jumpini := $(BIOS)/jump/jumpini.c
-BIOS_MOD_jmod    := $(BIOS)/jump/jmod.c $(BIOS)/jump/jmodload.c $(BIOS)/jump/jres.c
+BIOS_MOD_jmod    := $(BIOS)/jump/jmod.c $(BIOS)/jump/jmodload.c $(BIOS)/jump/jres.c \
+	$(BIOS)/hw/usb/hcstop.c  # the USB modules' controllers, stopped
 # The CD, USB and CF routes through those drivers (DESIGN Sections 13.6 and
 # 12.10), for jump and station-legacy alike; each app keeps its own menu.
 BIOS_MOD_jroutes := $(BIOS)/jump/routes.c

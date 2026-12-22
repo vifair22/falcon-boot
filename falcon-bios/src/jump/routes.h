@@ -67,7 +67,8 @@ void jroute_kbd_remove(void);
 
 /* Lets the keyboards go before a handover that has no use for them
  * (memtest86+, which drives the keyboard itself and tests the memory the
- * modules sit in; INT 18h; a system on another disk), said on serial. */
+ * modules sit in; INT 18h; a system on another disk), their controllers
+ * stopped, said on serial. */
 void jroute_kbd_release(void);
 
 #endif /* FALCON_BIOS_ROUTES_H */
