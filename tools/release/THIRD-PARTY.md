@@ -2,7 +2,9 @@
 
 falcon-boot itself is GPL-3.0-or-later (LICENSE). A release also carries two
 programs it did not build, unmodified, each under its own licence, and the
-signing appliance, which is built from others.
+signing appliance, which is built from others. `make release` refuses a shim
+or memtest86+ binary whose sha256 is not the one in
+`tools/release/third-party.sha256`.
 
 ## shim and MokManager
 

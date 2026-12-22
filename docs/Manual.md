@@ -4062,11 +4062,12 @@ image), and `memtest86-11-arm64` is `memtest86-usb.img` out of PassMark's
 
     falcon-efi/tools/shim-spike/fetch-shims.sh
 
-downloads four pinned shim packages (Fedora shim-x64 16.1-7 and 15.8-5,
-openSUSE shim 16.1-4.2, Debian shim-signed 1.51+16.1-2), unpacks them with
-`bsdtar`, and puts the binaries in `build/shim/bins/` under vendor-prefixed
-names (`fedora-16.1-shimx64.efi`, `fedora-16.1-mmx64.efi`, ...). A package
-already downloaded is not fetched again.
+downloads Fedora's shim 16.1-7 for x86-64 and AArch64, checks each package
+against its pinned sha256, unpacks them with `bsdtar`, and puts the binaries
+in `build/shim/bins/` under vendor-prefixed names (`fedora-16.1-shimx64.efi`,
+`fedora-16.1-mmx64.efi`, ...). A package already downloaded is checked and
+not fetched again. `fetch-shims.sh spike` adds the two others
+`run-probe.sh` boots, Fedora's 15.8-5 and Debian's 1.51+16.1-2.
 
 `mkstick create` takes shim from `--shim <dir>` (default `build/shim/bins`,
 or a release's `/usr/lib/falcon-boot/shim/bins`, which holds the Fedora 16.1
@@ -4236,7 +4237,8 @@ expected.
 writes the four files to `build/release/`. It builds in the harness
 container because the static programs carry its libc. It needs the shim
 packages (`fetch-shims.sh`, Section 13.6) and memtest86+'s release binaries
-(`mt86p_810_i586`, `mt86p_810_x86_64`), and refuses without them. The tag's
+(`mt86p_810_i586`, `mt86p_810_x86_64`), and refuses without them, or with a
+build whose sha256 is not the one in `tools/release/third-party.sha256`. The tag's
 pipeline runs the same target with the fixture store's memtest86+, checks
 that the tag is `release_version`'s, and publishes with
 `tools/release/publish.sh`, whose release description is
@@ -4264,7 +4266,10 @@ that keeps the key:
 
     tools/release/sign-sums.sh vX.Y.Z
 
-fetches `SHA256SUMS` and the four files from the release, checks them,
+checks the tag's signature, so the tag has to be fetched first, and gets
+`SHA256SUMS` and the four files from the release. It refuses a `SHA256SUMS`
+that names anything but those four, or that is not the one the tag's
+`release` job kept as its artifact, and files that do not match it. Then it
 signs `SHA256SUMS` with the key whose public half is
 `tools/release/falcon-release.asc`, verifies the signature with `gpgv`
 against that file alone, and attaches `SHA256SUMS.asc` and
