@@ -42,9 +42,9 @@ memtest86+ 8.10 as released, `mt86p_810_i586` and `mt86p_810_x86_64` from
 7.5), a UKI built by `falcon-appliance/image/mk-appliance.sh`. Besides
 falcon-boot's own PID 1 and `falcon-boot-sign`, each carries, unmodified:
 
-- Fedora's kernel and eight of its modules (exfat, loop, fat, vfat,
-  usb-storage, uas, i2c-hid, i2c-hid-acpi), at the build
-  `tools/fetch-fedora-kernel.sh` pins. Licence: GPL-2.0.
+- Debian's 6.12 LTS kernel and the modules
+  `falcon-appliance/image/modules.list` names with what they depend on, at
+  the build `tools/fetch-debian-kernel.sh` pins. Licence: GPL-2.0.
 - `sbsign` and `sbverify` (sbsigntool, GPL-3.0-or-later with an OpenSSL
   exception) and the libraries they load: glibc (LGPL-2.1-or-later),
   OpenSSL's libcrypto (Apache-2.0), zlib (Zlib) and zstd (BSD-3-Clause or
@@ -53,6 +53,6 @@ falcon-boot's own PID 1 and `falcon-boot-sign`, each carries, unmodified:
   (LGPL-2.1-or-later), from Debian's systemd-boot-efi.
 
 `appliance-uki.sources` and `appliance-uki-aa64.sources`, beside each UKI,
-name the exact builds: the Fedora kernel release with its source package
+name the exact builds: the Debian kernel build with its source package
 URL, and each Debian package with its source package and version, as the
 build that made the release found them.

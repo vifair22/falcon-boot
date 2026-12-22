@@ -1704,9 +1704,11 @@ built as a portable static binary for both:
   included (`falcon-appliance/src/shelf.c`). ISOs are read with
   `falcon-core`'s ISO9660/UDF reader. PID 1 and the sign tool are one static
   binary. The image holds the kernel, that binary, `sbsign` with its
-  libcrypto, and the exFAT and vfat modules to write p2.
+  libcrypto, and the modules `modules.list` names: the filesystems, and the
+  buses and drivers a stick and a keyboard are reached through, which
+  Debian's kernel has as modules.
 - **One image per architecture, one kernel source.** The x86-64 and
-  AArch64 appliances are the same recipe on Fedora's kernel for each
+  AArch64 appliances are the same recipe on Debian's LTS kernel for each
   (`falcon-appliance/image/mk-appliance.sh`). Each carries both sd-stubs,
   so either blesses media for either machine (Section 8.1).
 
