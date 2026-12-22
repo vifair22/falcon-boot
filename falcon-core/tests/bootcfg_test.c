@@ -527,6 +527,71 @@ static void test_bootcfg_loops(void **state)
     assert_int_equal(g_res.n, 3);
 }
 
+/* Loops inside loops, and evals inside evals, each within its own bound and
+ * the product past any: the read ends, with the entry after them. The depth
+ * a loop runs at stops short of the innermost two. */
+static void test_bootcfg_nested_work(void **state)
+{
+    static char big[32 * 1024];
+    ff files[2] = { { "/boot/grub/grub.cfg", big }, { "/k", "" } };
+    size_t n = 0;
+    unsigned i, k;
+
+    (void)state;
+    for (i = 0; i < 5; i++) {
+        n += (size_t)snprintf(big + n, sizeof big - n, "for v%u in", i);
+        for (k = 0; k < 32; k++)
+            n += (size_t)snprintf(big + n, sizeof big - n, " w%u", k);
+        n += (size_t)snprintf(big + n, sizeof big - n, "; do\n");
+    }
+    for (i = 0; i < 400; i++)
+        n += (size_t)snprintf(big + n, sizeof big - n, "set x=$v0$v1$v2\n");
+    for (i = 0; i < 5; i++)
+        n += (size_t)snprintf(big + n, sizeof big - n, "done\n");
+    (void)snprintf(big + n, sizeof big - n,
+                   "menuentry 'after' { linux /k after }\n");
+    assert_int_equal(run(files, 2, BOOTCFG_CD, 1), BOOTCFG_OK);
+    assert_string_equal(picked()->cmdline, "after");
+
+    n = (size_t)snprintf(big, sizeof big, "set a='");
+    for (i = 0; i < 60; i++)
+        n += (size_t)snprintf(big + n, sizeof big - n, "x;");
+    n += (size_t)snprintf(big + n, sizeof big - n, "'\n");
+    for (i = 1; i < 5; i++) {
+        n += (size_t)snprintf(big + n, sizeof big - n, "set %c='", 'a' + (int)i);
+        for (k = 0; k < 18; k++)
+            n += (size_t)snprintf(big + n, sizeof big - n, "eval $%c$%c$%c;",
+                                  'a' + (int)i - 1, 'a' + (int)i - 1,
+                                  'a' + (int)i - 1);
+        n += (size_t)snprintf(big + n, sizeof big - n, "'\n");
+    }
+    (void)snprintf(big + n, sizeof big - n,
+                   "eval $e$e$e\nmenuentry 'after' { linux /k after }\n");
+    assert_int_equal(run(files, 2, BOOTCFG_CD, 1), BOOTCFG_OK);
+    assert_string_equal(picked()->cmdline, "after");
+}
+
+/* A loop's body closes no condition but its own, and leaves none open. */
+static void test_bootcfg_loop_conds(void **state)
+{
+    static const ff files[] = {
+        { "/boot/grub/grub.cfg",
+          "for f in *; do fi; done\n"
+          "if [ a = b ]; then\n"
+          "  menuentry 'never' { linux /k never }\n"
+          "fi\n"
+          "for f in a b; do if [ a = b ]; then; done\n"
+          "menuentry 'after' { linux /k after }\n" },
+        { "/k", "" },
+    };
+
+    (void)state;
+    assert_int_equal(run(files, N(files), BOOTCFG_CD, 1), BOOTCFG_OK);
+    assert_int_equal(g_res.n, 1);
+    assert_string_equal(picked()->cmdline, "after");
+    assert_false(picked()->unresolved);
+}
+
 /* ------------------------------ Proxmox: an entry gated on a file */
 
 /* The shape of proxmox-ve 9.2's boot/grub/grub.cfg: the automated installer
@@ -805,6 +870,8 @@ int run_bootcfg_tests(void)
         cmocka_unit_test(test_bootcfg_opensuse),
         cmocka_unit_test(test_bootcfg_manjaro),
         cmocka_unit_test(test_bootcfg_loops),
+        cmocka_unit_test(test_bootcfg_nested_work),
+        cmocka_unit_test(test_bootcfg_loop_conds),
         cmocka_unit_test(test_bootcfg_proxmox),
         cmocka_unit_test(test_bootcfg_isolinux),
         cmocka_unit_test(test_bootcfg_doubled_slashes),

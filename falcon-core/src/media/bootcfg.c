@@ -31,6 +31,7 @@
 #define BLOCKS_MAX    32u   /* nested {} */
 #define SDBOOT_MAX    24u   /* loader entries considered */
 #define LOOP_ITER_MAX 32u   /* words one for loop runs its body for */
+#define REPARSE_MAX   0x100000u /* bytes of loop bodies and evals */
 #define POS_MAX       9u    /* a menuentry's $1..$9 */
 
 /* ---------------------------------------------------------- strings */
@@ -160,6 +161,9 @@ typedef struct {
 
     cond     conds[CONDS_MAX];
     size_t   n_conds;
+    size_t   cond_floor;      /* conditions open outside the loop body being
+                                 read, which it cannot close */
+    size_t   reparsed;        /* of REPARSE_MAX, by the whole read */
     int      iso_set;         /* ${iso_path} counts as non-empty */
     int      taint;           /* everything read is run-time dependent: an
                                  eval whose text used such a value */
@@ -693,6 +697,17 @@ static void mark_runtime(parser *p, size_t nw)
     }
 }
 
+/* Takes len bytes of script read from memory again out of what one
+ * bootcfg_read may spend on it. Loops and evals nest, so their own bounds
+ * multiply; 0 when there is no more. */
+static int reparse(parser *p, size_t len)
+{
+    if (len > REPARSE_MAX - p->reparsed)
+        return 0;
+    p->reparsed += len;
+    return 1;
+}
+
 /* eval STRING: STRING, already expanded, parsed as script. Copied out of
  * the word buffers first, which the nested parse reuses. */
 static void grub_eval(parser *p, size_t nw, unsigned depth)
@@ -715,6 +730,8 @@ static void grub_eval(parser *p, size_t nw, unsigned depth)
         len += wl;
     }
     buf[len] = '\0';
+    if (!reparse(p, len + 1u))
+        return;
     p->used += len + 1u;
     for (i = 1; i < nw; i++)
         tainted |= g_wunres[i];
@@ -747,7 +764,7 @@ static void grub_command(parser *p, size_t nw, int opens, uint8_t unres,
             return;
         }
         if (is_word(w0, "elif") || is_word(w0, "else")) {
-            if (p->n_conds > 0 && p->n_conds <= CONDS_MAX) {
+            if (p->n_conds > p->cond_floor && p->n_conds <= CONDS_MAX) {
                 cond *c = &p->conds[p->n_conds - 1u];
                 uint8_t st;
 
@@ -774,7 +791,7 @@ static void grub_command(parser *p, size_t nw, int opens, uint8_t unres,
             return;
         }
         if (is_word(w0, "fi")) {
-            if (p->n_conds > 0) {
+            if (p->n_conds > p->cond_floor) {
                 cond_leave(p, p->n_conds - 1u, 1);
                 p->n_conds--;
             }
@@ -1031,6 +1048,25 @@ static int has_glob(const char *w)
 static void grub_parse(parser *p, const char *buf, size_t len,
                        unsigned depth);
 
+/* One pass of a loop's body. Conditions it leaves open end with it, and
+ * those around the loop are not its to close. 0 when the read has spent
+ * REPARSE_MAX. */
+static int loop_pass(parser *p, const char *body, size_t len, unsigned depth)
+{
+    size_t outer = p->cond_floor;
+
+    if (!reparse(p, len + 1u))
+        return 0;
+    p->cond_floor = p->n_conds;
+    grub_parse(p, body, len, depth + 1u);
+    while (p->n_conds > p->cond_floor) {
+        cond_leave(p, p->n_conds - 1u, 1);
+        p->n_conds--;
+    }
+    p->cond_floor = outer;
+    return 1;
+}
+
 /* The loop whose "for NAME in WORDS" command is in g_words, with s just past
  * it. Returns where parsing resumes, or NULL when this is not a loop this
  * pass runs (no "do", no "done"), which leaves it to be skipped. */
@@ -1093,7 +1129,8 @@ static const char *grub_for(parser *p, size_t nw, const char *s,
         if (iter++ >= LOOP_ITER_MAX)
             break;
         var_set_rt(p, name, nl, w, 0);
-        grub_parse(p, body, (size_t)(body_end - body), depth + 1u);
+        if (!loop_pass(p, body, (size_t)(body_end - body), depth))
+            break;
     }
     if (unknown && p->n_conds < CONDS_MAX) {
         cond *c = &p->conds[p->n_conds++];
@@ -1101,7 +1138,7 @@ static const char *grub_for(parser *p, size_t nw, const char *s,
         c->state = COND_UNKNOWN;
         c->taken = 0;
         var_set_rt(p, name, nl, "", 1);
-        grub_parse(p, body, (size_t)(body_end - body), depth + 1u);
+        (void)loop_pass(p, body, (size_t)(body_end - body), depth);
         cond_leave(p, p->n_conds - 1u, 1);
         p->n_conds--;
     }
@@ -1553,6 +1590,7 @@ static void parse_grub_file(parser *p, const char *path, int loop)
     p->loop = loop;
     p->n_blk = 0;
     p->n_conds = 0;
+    p->cond_floor = 0;
     p->submenus = p->skips = p->loops = 0;
     p->cur = (bootcfg_entry *)0;
     grub_parse(p, buf, len, 0);
