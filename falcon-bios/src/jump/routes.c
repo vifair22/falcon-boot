@@ -19,6 +19,7 @@
 #include <disk/bootpart.h>
 
 #include <hw/pci.h>
+#include <hw/usb/hcstop.h>
 
 #include <part/table.h>
 #include <media/eltorito.h>
@@ -59,14 +60,18 @@ typedef struct {
     unsigned    slot;
     uint32_t    pci;
     int         have;           /* file and controller both there */
+    int         up;             /* probed, its controllers running */
 } usb_mod;
 
 static usb_mod g_usb[] = {
     /* EHCI first: it hands a device that is not high speed to its
      * companion, where the UHCI or OHCI module after it finds it. */
-    { "EHCI", "/EHCI.MOD", "loading EHCI.MOD", JMOD_SLOT_EHCI, PCI_EHCI, 0 },
-    { "UHCI", "/UHCI.MOD", "loading UHCI.MOD", JMOD_SLOT_UHCI, PCI_UHCI, 0 },
-    { "OHCI", "/OHCI.MOD", "loading OHCI.MOD", JMOD_SLOT_OHCI, PCI_OHCI, 0 },
+    { "EHCI", "/EHCI.MOD", "loading EHCI.MOD", JMOD_SLOT_EHCI, PCI_EHCI, 0,
+      0 },
+    { "UHCI", "/UHCI.MOD", "loading UHCI.MOD", JMOD_SLOT_UHCI, PCI_UHCI, 0,
+      0 },
+    { "OHCI", "/OHCI.MOD", "loading OHCI.MOD", JMOD_SLOT_OHCI, PCI_OHCI, 0,
+      0 },
 };
 #define N_USB (sizeof g_usb / sizeof g_usb[0])
 
@@ -403,6 +408,21 @@ static void boot_cf(boot_result *r)
         ops.release();
 }
 
+/* Stops the controllers of every module that is up but for the ones that
+ * answer for a keyboard (`kbds`, else none is spared) and module `keep`
+ * (N_USB for none). */
+static void usb_stop(int kbds, const jmod_ops *ops, unsigned keep)
+{
+    unsigned m;
+
+    for (m = 0; m < N_USB; m++) {
+        if (!g_usb[m].up || m == keep || (kbds && ops[m].int16 != 0))
+            continue;
+        hcstop_slot(g_usb[m].slot);
+        g_usb[m].up = 0;
+    }
+}
+
 /* USB: the first falcon stick on any controller a module is there for
  * (EHCI, then UHCI, then OHCI), booted as the next BIOS disk
  * (boot_module_disk); the stick's own stage 1 takes it from there. Every
@@ -424,6 +444,7 @@ static void boot_usb(boot_result *r)
 
     /* The modules are read over whatever an earlier run left up. */
     g_nkbd = 0;
+    usb_stop(0, ops, N_USB);
     for (m = 0; m < N_USB; m++) {
         unsigned n;
         unsigned i;
@@ -442,6 +463,7 @@ static void boot_usb(boot_result *r)
         }
         step(r, stick == N_USB ? "looking for a falcon stick"
                                : "looking for a keyboard");
+        g_usb[m].up = 1;
         n = ops[m].probe();
         found_any += n;
         if (ops[m].int16 != 0) {
@@ -456,6 +478,7 @@ static void boot_usb(boot_result *r)
             }
         }
     }
+    usb_stop(1, ops, stick);
     if (refused) {
         /* The advice names the module that was refused. */
     } else if (stick == N_USB) {
@@ -465,6 +488,7 @@ static void boot_usb(boot_result *r)
         (void)ops[stick].dev(at, &dev);
         tui_note_ascii(dev.label);
         boot_module_disk(&ops[stick], at, g_usb[stick].slot, r);
+        usb_stop(1, ops, N_USB);
     }
     if (g_nkbd != 0) {
         bios_puts("falcon-bios: USB: the route came back; ");
@@ -516,6 +540,7 @@ void jroute_kbd_release(void)
     if (g_nkbd == 0)
         return;
     g_nkbd = 0;
+    usb_stop(0, (const jmod_ops *)0, N_USB);
     bios_puts("falcon-bios: USB: the keyboards are released; only a PS/2 "
               "keyboard answers from here\n");
 }

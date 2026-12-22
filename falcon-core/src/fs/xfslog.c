@@ -42,6 +42,7 @@
 #define REC_CRC        32u
 #define EXT_HDR_LEN    260u
 #define HDR_BBS_MAX    8u
+#define ARENA_MAX      (1u << 30) /* of a replay; the same on every machine */
 #define CYCLE_WORDS    64u
 #define OP_HDR         12u
 /* A torn record within this many blocks of the head is the head. */
@@ -254,7 +255,6 @@ static int rec_open(xfs_vol *v, uint64_t bb, lrec *r)
 {
     uint8_t chunk[BB];
     uint32_t crc;
-    uint32_t size;
     uint32_t k;
     int rc;
 
@@ -264,13 +264,12 @@ static int rec_open(xfs_vol *v, uint64_t bb, lrec *r)
         return rc;
     if (be32(r->hdr) != LOG_MAGIC || (be32(r->hdr + 8) & 2u) == 0)
         return XFS_ERR_JOURNAL;
-    size = be32(r->hdr + 320);
-    r->hdr_bbs = size > 32768u ? (size + 32767u) / 32768u : 1u;
+    r->hdr_bbs = xfs_rec_hdrs(be32(r->hdr + 8), be32(r->hdr + 320));
     r->len = be32(r->hdr + 12);
     r->nops = be32(r->hdr + 40);
     r->lsn = be64(r->hdr + 16);
     r->tail_lsn = be64(r->hdr + 24);
-    if (r->hdr_bbs > HDR_BBS_MAX ||
+    if (r->hdr_bbs == 0 || r->hdr_bbs > HDR_BBS_MAX ||
         r->len > r->hdr_bbs * CYCLE_WORDS * BB)
         return XFS_ERR_JOURNAL;
     if (r->hdr_bbs > 1u) {
@@ -901,6 +900,22 @@ static size_t round8(size_t x)
     return (x + 7u) & ~(size_t)7u;
 }
 
+/* In 64 bits, since a log's blocks are counted from what it says they cover
+ * and the sum can pass what a 32-bit size_t holds. */
+uint64_t xfslog_bytes(uint32_t nstart, uint32_t ncancel, uint32_t nint,
+                      uint64_t nbb)
+{
+    uint64_t at;
+
+    if (nbb > UINT32_MAX)
+        return UINT64_MAX;
+    at = (uint64_t)nstart * sizeof(struct start);
+    at += (uint64_t)ncancel * sizeof(struct cancel);
+    at += (uint64_t)nint * 8u;
+    at += nbb * 8u + ((nbb * 4u + 7u) & ~(uint64_t)7u);
+    return at + nbb * BB;
+}
+
 void xfslog_release(xfs_vol *v)
 {
     if (v->mem != (void *)0 && v->mem_put != 0)
@@ -922,6 +937,7 @@ int xfslog_replay(xfs_vol *v, const xfs_mem *mem, size_t *need)
     uint64_t head;
     uint64_t last;
     uint64_t tail;
+    uint64_t bytes;
     size_t at;
     uint8_t *m;
     int rc;
@@ -950,11 +966,10 @@ int xfslog_replay(xfs_vol *v, const xfs_mem *mem, size_t *need)
     if (rc != XFS_OK)
         return rc;
 
-    at = round8((size_t)p.nstart * sizeof(struct start));
-    at += round8((size_t)p.ncancel * sizeof(struct cancel));
-    at += round8((size_t)p.nint * 8u);
-    at += round8((size_t)p.nbb * 8u) + round8((size_t)p.nbb * 4u);
-    at += (size_t)p.nbb * BB;
+    bytes = xfslog_bytes(p.nstart, p.ncancel, p.nint, p.nbb);
+    if (bytes > ARENA_MAX)
+        return XFS_ERR_NOMEM;
+    at = (size_t)bytes;
     *need = at;
     if (mem == (const xfs_mem *)0 || mem->get == 0)
         return XFS_ERR_NOMEM;

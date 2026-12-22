@@ -22,6 +22,8 @@ typedef struct {
     char key[MKS_PATH_MAX];  /* PEM private key, mode 0600 */
     char crt[MKS_PATH_MAX];  /* PEM certificate, what sbsign takes */
     char cer[MKS_PATH_MAX];  /* DER certificate, what MokManager takes */
+    int  in_memory;          /* key names key_fd, a memfd, and no file */
+    int  key_fd;
 } mok_keys;
 
 /* Default subject CN. Overridable so a user with several sticks can tell
@@ -35,6 +37,15 @@ typedef struct {
 #define MOK_DEFAULT_DAYS "3650"
 
 cli_status mok_paths(mok_keys *k, const char *dir);
+
+/* Puts the private key of k, whose paths are set, in a memfd instead of in
+ * dir, so one that is generated or imported reaches no disk but the shelf's
+ * (DESIGN Section 7.5). openssl and sbsign inherit the descriptor and take
+ * it as a path. */
+cli_status mok_key_in_memory(mok_keys *k);
+
+/* Lets that memory go. Nothing to do for a key in a file or a zeroed k. */
+void mok_key_close(mok_keys *k);
 
 /* Generates key + PEM cert + DER cert into k->dir, which must exist. Refuses
  * to overwrite an existing key: silently replacing one would orphan every

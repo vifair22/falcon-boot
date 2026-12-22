@@ -13,8 +13,8 @@
 #   build/test/fixture-uki-signed.efi   signed with the throwaway test MOK
 #
 # With UKI_ARCH=aa64, the same for AArch64, as fixture-uki-aa64.efi and
-# fixture-uki-aa64-signed.efi: Fedora's arm64 kernel
-# (tools/fetch-fedora-kernel.sh), the arm64 stub, the init built for arm64,
+# fixture-uki-aa64-signed.efi: Debian's arm64 kernel
+# (tools/fetch-debian-kernel.sh), the arm64 stub, the init built for arm64,
 # and the PL011 console, ttyAMA0.
 #
 # Ingredients:
@@ -61,7 +61,7 @@ x64)
     ;;
 aa64)
     STUB=/usr/lib/systemd/boot/efi/linuxaa64.efi.stub
-    KERNEL="${UKI_KERNEL:-build/fedora-kernel/aarch64/vmlinuz}"
+    KERNEL="${UKI_KERNEL:-build/debian-kernel/arm64/vmlinuz}"
     SUFFIX=-aa64
     CONSOLE=ttyAMA0
     CC_INIT=(clang --target=aarch64-linux-gnu -fuse-ld=lld)
@@ -80,7 +80,7 @@ MOK_CRT=build/mok-test/falcon-test-mok.crt
 
 CMDLINE="console=$CONSOLE,115200 console=tty0 panic=10 rd.systemd.unit=none"
 
-for t in bsdtar cpio "${CC_INIT[0]}" ukify; do
+for t in bsdtar cpio xz "${CC_INIT[0]}" ukify; do
     command -v "$t" >/dev/null 2>&1 || {
         echo "ERROR: $t not found" >&2
         exit 1
@@ -100,8 +100,8 @@ mkdir -p "$WORK/root/dev"
 # bsdtar reads ISO9660 directly, so no loop mount and no sudo. Extracting to a
 # scratch directory keeps the one write anywhere near the ISO on our side of
 # the fence.
-if [[ ! -f "$KERNEL" && "$UKI_ARCH" == aa64 ]]; then
-    tools/fetch-fedora-kernel.sh aarch64
+if [[ -z "${UKI_KERNEL:-}" && "$UKI_ARCH" == aa64 ]]; then
+    tools/fetch-debian-kernel.sh arm64
 fi
 if [[ ! -f "$KERNEL" ]]; then
     arch_iso_resolve
@@ -122,6 +122,15 @@ echo "   kernel: $KERNEL ($(stat -c%s "$KERNEL") bytes)"
 echo "== building the fixture init"
 "${CC_INIT[@]}" -std=c11 -O2 -static -Wall -Wextra -o "$WORK/root/init" \
     falcon-efi/tools/uki-init/init.c
+
+# The timing cases read efivarfs, which Debian's kernel has as a module. A
+# kernel fetched by tools/fetch-debian-kernel.sh has its module tree beside
+# it; the module goes in decompressed, its signature still appended.
+EFIVARFS_KO=$(dirname "$KERNEL")/modules/kernel/fs/efivarfs/efivarfs.ko.xz
+if [[ -f "$EFIVARFS_KO" ]]; then
+    xz -dc "$EFIVARFS_KO" > "$WORK/root/efivarfs.ko"
+    echo "   efivarfs.ko from $(dirname "$KERNEL")/modules"
+fi
 
 # Uncompressed newc. The kernel sniffs each initramfs segment for a compression
 # magic and takes it raw when there is none, and an extra megabyte costs

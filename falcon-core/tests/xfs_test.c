@@ -19,6 +19,7 @@
 #include <fs/crc32c.h>
 #include <fs/fs.h>
 #include <fs/xfs.h>
+#include <fs/xfsint.h>
 
 #define IMG      "build/test-xfs.img"
 #define IMGFRAG  "build/test-xfs-frag.img"
@@ -415,6 +416,61 @@ static void test_xfs_refused(void **state)
     fclose(m.fp);
 }
 
+static void put32(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)(v >> 24);
+    p[1] = (uint8_t)(v >> 16);
+    p[2] = (uint8_t)(v >> 8);
+    p[3] = (uint8_t)v;
+}
+
+/* A last record whose iclog size rounds up past 2^32 to no header blocks at
+ * all, and which holds nothing: the replay's walk stayed on it for good. */
+static void test_xfs_record_size(void **state)
+{
+    static uint8_t rec[512];
+    size_t got = 0;
+    xfs_mem mem = { heap_get, heap_put, &got };
+    size_t need = 0;
+    uint64_t head;
+    uint64_t last;
+    uint32_t c;
+    img m;
+
+    (void)state;
+    assert_int_equal(xfs_rec_hdrs(1, 0xFFFFFFFFu), 1);
+    assert_int_equal(xfs_rec_hdrs(2, 0), 1);
+    assert_int_equal(xfs_rec_hdrs(2, 32768u), 1);
+    assert_int_equal(xfs_rec_hdrs(2, 32769u), 2);
+    assert_int_equal(xfs_rec_hdrs(2, 262144u), 8);
+    assert_int_equal(xfs_rec_hdrs(2, 262145u), 0);
+    assert_int_equal(xfs_rec_hdrs(2, 0xFFFF8001u), 0);
+
+    img_open(&m, IMGDIRTY);
+    assert_int_equal(xfs_mount(&g_v, img_read, &m), XFS_ERR_NEEDS_RECOVERY);
+    assert_int_equal(xfs_log_last(&g_v, &head, &last), XFS_OK);
+    assert_true(last != ~(uint64_t)0);
+    m.len = 0;
+    assert_int_equal(img_read(&m, g_v.log_off + last * 512u, sizeof rec, rec),
+                     0);
+    put32(rec + 12, 0);             /* its length */
+    memcpy(rec + 24, rec + 16, 8);  /* the tail is this record */
+    put32(rec + 40, 0);             /* its operations */
+    put32(rec + 320, 0xFFFF8001u);  /* its iclog size */
+    memset(rec + 32, 0, 4);
+    c = crc32c(0xFFFFFFFFu, rec, 328) ^ 0xFFFFFFFFu;
+    rec[32] = (uint8_t)c;
+    rec[33] = (uint8_t)(c >> 8);
+    rec[34] = (uint8_t)(c >> 16);
+    rec[35] = (uint8_t)(c >> 24);
+    m.off = g_v.log_off + last * 512u;
+    m.len = sizeof rec;
+    m.bytes = rec;
+    assert_int_equal(xfs_mount_journal(&g_v, img_read, &m, &mem, &need),
+                     XFS_ERR_JOURNAL);
+    fclose(m.fp);
+}
+
 static void test_xfs_checksums(void **state)
 {
     static const uint8_t flip = 0x5a;
@@ -441,6 +497,20 @@ static void test_xfs_checksums(void **state)
     fclose(m.fp);
 }
 
+/* A log says how many blocks it covers, 128 of them in some 96 bytes, so
+ * the arena's size has to survive counts a 32-bit size_t does not: 8196503
+ * blocks came to 276 bytes there. */
+static void test_xfs_arena_size(void **state)
+{
+    (void)state;
+    assert_true(xfslog_bytes(0, 0, 0, 0) == 0);
+    assert_true(xfslog_bytes(1, 1, 1, 1) == 16u + 16u + 8u + 8u + 8u + 512u);
+    assert_true(xfslog_bytes(0, 0, 0, 8196503u) > UINT32_MAX);
+    assert_true(xfslog_bytes(UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX) >
+                UINT32_MAX);
+    assert_true(xfslog_bytes(0, 0, 0, (uint64_t)1 << 55) == UINT64_MAX);
+}
+
 int run_xfs_tests(void)
 {
     const struct CMUnitTest tests[] = {
@@ -450,8 +520,10 @@ int run_xfs_tests(void)
         cmocka_unit_test(test_xfs_frag),
         cmocka_unit_test(test_xfs_registry),
         cmocka_unit_test(test_xfs_dirty),
+        cmocka_unit_test(test_xfs_record_size),
         cmocka_unit_test(test_xfs_refused),
         cmocka_unit_test(test_xfs_checksums),
+        cmocka_unit_test(test_xfs_arena_size),
     };
 
     return cmocka_run_group_tests_name("xfs", tests, NULL, NULL);

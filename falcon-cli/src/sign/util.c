@@ -748,6 +748,33 @@ int sgn_mkdir_p(const char *path)
     return SGN_OK;
 }
 
+int sgn_work_dir(const char *parent, const char *name, char *out, size_t cap)
+{
+    int n;
+    int rc;
+
+    if (cap == 0)
+        return SGN_ERR_NOSPACE;
+    out[0] = '\0';
+    rc = sgn_mkdir_p(parent);
+    if (rc != SGN_OK)
+        return rc;
+    n = snprintf(out, cap, "%s/%s.XXXXXX", parent, name);
+    if (n < 0 || (size_t)n >= cap) {
+        out[0] = '\0';
+        sgn_set_error(SGN_ERR_NOSPACE, "the scratch directory's path is too "
+                      "long: '%s'", parent);
+        return SGN_ERR_NOSPACE;
+    }
+    if (mkdtemp(out) == NULL) {
+        out[0] = '\0';
+        sgn_set_error_errno(SGN_ERR_IO, "make a scratch directory in '%s'",
+                            parent);
+        return SGN_ERR_IO;
+    }
+    return SGN_OK;
+}
+
 /* ---- filesystem UUID of the device behind a path, without libblkid ---- */
 
 /* Longest mount point in /proc/self/mountinfo that prefixes path, and the

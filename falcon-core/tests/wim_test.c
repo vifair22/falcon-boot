@@ -345,6 +345,67 @@ static void test_wim_refusals(void **state)
     assert_int_equal(wim_open(NULL, NULL, 0, &w), WIM_ERR_BAD_ARG);
 }
 
+static uint8_t g_hdr_over[WIM_HDR_LEN];
+
+static int rd_hdr(void *ctx, uint64_t off, uint64_t len, void *buf)
+{
+    (void)ctx;
+    if (off != 0 || len != WIM_HDR_LEN)
+        return -1;
+    memcpy(buf, g_hdr_over, WIM_HDR_LEN);
+    return 0;
+}
+
+static void put_orig(uint8_t *reshdr, uint64_t v)
+{
+    unsigned i;
+
+    for (i = 0; i < 8u; i++)
+        reshdr[16 + i] = (uint8_t)(v >> (8u * i));
+}
+
+/* The patch's sizes are sums of the boot metadata's and the lookup table's,
+ * so both are bounded where a 32-bit size_t still holds the sums: metadata
+ * of 0x80000200 bytes made a tail of 5912 there. */
+static void test_wim_table_sizes(void **state)
+{
+    char path[512];
+    uint64_t size, save;
+    wim_info w;
+
+    (void)state;
+    fixture(path, sizeof path, "test-wim.wim");
+    size = open_wim(path);
+    assert_int_equal(rd(NULL, 0, WIM_HDR_LEN, g_hdr_over), 0);
+    assert_int_equal(wim_open(rd_hdr, NULL, size, &w), WIM_OK);
+    save = w.boot_meta.orig;
+
+    put_orig(g_hdr_over + 96, WIM_TABLE_MAX);
+    assert_int_equal(wim_open(rd_hdr, NULL, size, &w), WIM_OK);
+    put_orig(g_hdr_over + 96, (uint64_t)WIM_TABLE_MAX + 1u);
+    assert_int_equal(wim_open(rd_hdr, NULL, size, &w), WIM_ERR_FORMAT);
+    put_orig(g_hdr_over + 96, 0x80000200u);
+    assert_int_equal(wim_open(rd_hdr, NULL, size, &w), WIM_ERR_FORMAT);
+    put_orig(g_hdr_over + 96, save);
+
+    /* The lookup table is stored as it is, so its stored size goes with
+     * it, in a file said to be long enough. */
+    {
+        uint64_t n = ((uint64_t)WIM_TABLE_MAX / WIM_LOOKUP_LEN + 1u) *
+                     WIM_LOOKUP_LEN;
+        unsigned i;
+
+        put_orig(g_hdr_over + 48, n);
+        for (i = 0; i < 7u; i++)
+            g_hdr_over[48 + i] = (uint8_t)(n >> (8u * i));
+        assert_int_equal(wim_open(rd_hdr, NULL, (uint64_t)1 << 32, &w),
+                         WIM_ERR_FORMAT);
+    }
+
+    assert_true((uint64_t)wim_patch_tail_max(WIM_TABLE_MAX, WIM_TABLE_MAX,
+                                             1u << 20, 4096u) <= UINT32_MAX);
+}
+
 static int teardown(void **state)
 {
     (void)state;
@@ -362,6 +423,7 @@ int run_wim_tests(void)
         cmocka_unit_test_teardown(test_wim_winpeshl, teardown),
         cmocka_unit_test_teardown(test_wim_real_bootwim, teardown),
         cmocka_unit_test_teardown(test_wim_refusals, teardown),
+        cmocka_unit_test_teardown(test_wim_table_sizes, teardown),
     };
 
     return cmocka_run_group_tests_name("wim", tests, NULL, NULL);

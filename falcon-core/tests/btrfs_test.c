@@ -33,27 +33,30 @@
 
 /* ---- the fixture, and bytes laid over it ---- */
 
-typedef struct {
+typedef struct img {
     FILE    *fp;
     uint64_t off;           /* the patch, 0 bytes when len is 0 */
     uint32_t len;
     const uint8_t *bytes;
+    const struct img *next; /* another patch, its fp unused */
 } img;
 
 static int img_read(void *ctx, uint64_t off, uint64_t len, void *buf)
 {
-    img *m = ctx;
-    uint64_t lo;
-    uint64_t hi;
+    const img *m = ctx;
 
     if (fseek(m->fp, (long)off, SEEK_SET) != 0 ||
         fread(buf, 1, (size_t)len, m->fp) != len)
         return -1;
-    lo = m->off > off ? m->off : off;
-    hi = m->off + m->len < off + len ? m->off + m->len : off + len;
-    if (m->len > 0 && lo < hi)
-        memcpy((uint8_t *)buf + (lo - off), m->bytes + (lo - m->off),
-               (size_t)(hi - lo));
+    for (; m != NULL; m = m->next) {
+        uint64_t lo = m->off > off ? m->off : off;
+        uint64_t hi = m->off + m->len < off + len ? m->off + m->len
+                                                  : off + len;
+
+        if (m->len > 0 && lo < hi)
+            memcpy((uint8_t *)buf + (lo - off), m->bytes + (lo - m->off),
+                   (size_t)(hi - lo));
+    }
     return 0;
 }
 
@@ -382,6 +385,154 @@ static void test_btrfs_refused(void **state)
     img_close(&m);
 }
 
+/* ---- trees of made nodes ---- */
+
+#define NODE   16384u
+#define LEVELS 8u
+
+static uint8_t g_nodes[LEVELS * NODE];
+
+static void put_le(uint8_t *p, uint64_t v, unsigned n)
+{
+    unsigned i;
+
+    for (i = 0; i < n; i++)
+        p[i] = (uint8_t)(v >> (8 * i));
+}
+
+static void put_key(uint8_t *p, uint64_t objectid, uint8_t type,
+                    uint64_t offset)
+{
+    put_le(p, objectid, 8);
+    p[8] = type;
+    put_le(p + 9, offset, 8);
+}
+
+static void node_seal(uint8_t *n)
+{
+    put_le(n, crc32c(0xFFFFFFFFu, n + 32, NODE - 32u) ^ 0xFFFFFFFFu, 4);
+}
+
+static uint8_t *node_start(uint64_t base, unsigned level, uint32_t nr)
+{
+    uint8_t *n = g_nodes + level * NODE;
+
+    memset(n, 0, NODE);
+    memcpy(n + 32, g_v.fsid, 16);
+    put_le(n + 48, base + level * NODE, 8);
+    put_le(n + 96, nr, 4);
+    n[100] = (uint8_t)level;
+    return n;
+}
+
+/* A leaf of no item, or of one whose data is `size` zero bytes. */
+static void leaf_make(uint64_t base, uint32_t nr, uint64_t objectid,
+                      uint8_t type, uint64_t offset, uint32_t size)
+{
+    uint8_t *n = node_start(base, 0, nr);
+
+    if (nr > 0) {
+        put_key(n + 101, objectid, type, offset);
+        put_le(n + 101 + 17, NODE - 101u - size, 4);
+        put_le(n + 101 + 21, size, 4);
+    }
+}
+
+/* Levels 1 to top over the leaf, every pointer of a level to the one node
+ * below it: more paths than any walk could finish. */
+static void nodes_make(uint64_t base, unsigned top)
+{
+    unsigned level;
+
+    for (level = 1; level <= top; level++) {
+        uint32_t nr = (NODE - 101u) / 33u;
+        uint8_t *n = node_start(base, level, nr);
+        uint32_t i;
+
+        for (i = 0; i < nr; i++) {
+            uint8_t *p = n + 101u + (size_t)i * 33u;
+
+            if (i > 0)
+                put_key(p, ~(uint64_t)0, 0xFF, i);
+            put_le(p + 17, base + (level - 1u) * NODE, 8);
+        }
+        node_seal(n);
+    }
+    node_seal(g_nodes);
+}
+
+/* Trees that lead back to a leaf already walked are refused instead of
+ * walked once for every path to it. */
+static void test_btrfs_shared_nodes(void **state)
+{
+    btrfs_dirent e;
+    uint64_t base = 0;
+    uint64_t phys = 0;
+    uint32_t i;
+    img real;
+    img m;
+
+    (void)state;
+    img_open(&real, IMG);
+    assert_int_equal(btrfs_mount(&g_v, img_read, &real), BTRFS_OK);
+    assert_int_equal(g_v.nodesize, NODE);
+    sb_load(&real);
+    /* The chunk the superblock itself maps, which the chunk tree is in. */
+    for (i = 0; i < 8; i++)
+        base |= (uint64_t)g_sb[811u + 9u + i] << (8 * i);
+    for (i = 0; i < g_v.nchunks; i++) {
+        if (g_v.chunks[i].logical == base) {
+            assert_true(g_v.chunks[i].length >= sizeof g_nodes);
+            phys = g_v.chunks[i].physical;
+        }
+    }
+    assert_true(phys != 0);
+
+    /* The chunk tree, over an empty leaf and over one chunk's. */
+    sb_put64(88, base + (LEVELS - 1u) * NODE);
+    g_sb[199] = LEVELS - 1u;
+    for (i = 0; i < 2; i++) {
+        leaf_make(base, i, 256, 228, base, 80);
+        if (i == 1) {
+            uint8_t *c = g_nodes + NODE - 80u;
+
+            put_le(c, sizeof g_nodes, 8);       /* length */
+            put_le(c + 44, 1, 2);               /* stripes */
+            put_le(c + 48 + 8, phys, 8);
+        }
+        nodes_make(base, LEVELS - 1u);
+        sb_apply(&real);
+        real.next = &m;
+        memset(&m, 0, sizeof m);
+        m.off = phys;
+        m.len = sizeof g_nodes;
+        m.bytes = g_nodes;
+        assert_int_equal(btrfs_mount(&g_v, img_read, &real),
+                         BTRFS_ERR_CORRUPT);
+    }
+
+    /* A directory: the next leaf's entry is the one before, over again. */
+    real.len = 0;
+    real.next = NULL;
+    assert_int_equal(btrfs_mount(&g_v, img_read, &real), BTRFS_OK);
+    leaf_make(base, 1, 256, 96, 2, 31);
+    g_nodes[NODE - 31u + 27u] = 1;              /* a name of one byte */
+    g_nodes[NODE - 1u] = 'a';
+    nodes_make(base, 1);
+    real.next = &m;
+    g_v.win_off = ~(uint64_t)0;
+    for (i = 0; i < BTRFS_MEMO; i++)
+        g_v.memo[i] = ~(uint64_t)0;
+    g_v.fs_tree = base + NODE;
+    g_v.fs_level = 1;
+    memset(&g_d, 0, sizeof g_d);
+    g_d.vol = &g_v;
+    g_d.ino = 256;
+    assert_int_equal(btrfs_dir_next(&g_d, &e), 1);
+    assert_int_equal(btrfs_dir_next(&g_d, &e), BTRFS_ERR_CORRUPT);
+    img_close(&real);
+}
+
 static void test_btrfs_checksums(void **state)
 {
     static const uint8_t flip = 0x5a;
@@ -427,6 +578,7 @@ int run_btrfs_tests(void)
         cmocka_unit_test(test_btrfs_compressed),
         cmocka_unit_test(test_btrfs_log_tree),
         cmocka_unit_test(test_btrfs_refused),
+        cmocka_unit_test(test_btrfs_shared_nodes),
         cmocka_unit_test(test_btrfs_checksums),
     };
 

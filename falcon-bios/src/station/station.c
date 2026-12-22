@@ -762,6 +762,8 @@ static void return_to_firmware(size_t shown)
 {
     tui_leaving(shown == 0);
     tui_handoff();
+    if (g_app->leaving != 0)
+        g_app->leaving();
     thunk_vector = 0x18;
     thunk_bios();
     bios_reboot();
@@ -826,6 +828,7 @@ void station_main(uint8_t drive, const station_app *app)
 
     g_app = app;
     chain_before_handover = app->handover;
+    linux_before_handover = app->leaving;
     bios_puts("falcon-bios: ");
     bios_puts(app->name);
     bios_puts(", protected mode\n");

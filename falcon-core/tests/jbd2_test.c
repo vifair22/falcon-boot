@@ -812,6 +812,51 @@ static void test_jbd2_superblock_refusals(void **state)
                      EXT4_ERR_UNSUPPORTED);
 }
 
+static int same_block(void *ctx, uint32_t jblk, uint64_t *fsblk)
+{
+    (void)ctx;
+    *fsblk = jblk;
+    return 0;
+}
+
+static int one_block(void *ctx, uint64_t off, uint64_t len, void *buf)
+{
+    if (off != 0 || len > 1024u)
+        return -1;
+    memcpy(buf, ctx, (size_t)len);
+    return 0;
+}
+
+/* The table's size is a product of the log's length, and an inode can claim
+ * more blocks than a 32-bit size_t has room to count tags for: 178956971
+ * tags came to 4104 bytes there. */
+static void test_jbd2_log_length(void **state)
+{
+    static jbd2_log j;
+    uint8_t s[1024];
+
+    (void)state;
+    memset(s, 0, sizeof s);
+    put_be(s + 0x00, 0xC03B3998u);
+    put_be(s + 0x04, 4);
+    put_be(s + 0x0C, 1024);
+    put_be(s + 0x10, JBD2_LOG_MAX);
+    put_be(s + 0x14, 1);
+    put_be(s + 0x18, 1);
+    put_be(s + 0x1C, 1);
+    assert_int_equal(jbd2_open(&j, one_block, s, same_block, NULL, 1024u,
+                               UINT32_MAX), JBD2_OK);
+    j.ntags = JBD2_LOG_MAX;
+    assert_true((uint64_t)jbd2_need(&j) <= UINT32_MAX);
+
+    put_be(s + 0x10, JBD2_LOG_MAX + 1u);
+    assert_int_equal(jbd2_open(&j, one_block, s, same_block, NULL, 1024u,
+                               UINT32_MAX), JBD2_ERR_UNSUPPORTED);
+    put_be(s + 0x10, 178956971u + 2u);
+    assert_int_equal(jbd2_open(&j, one_block, s, same_block, NULL, 1024u,
+                               UINT32_MAX), JBD2_ERR_UNSUPPORTED);
+}
+
 /* A filesystem that says recover but has no journal to recover from. */
 static void test_jbd2_no_journal(void **state)
 {
@@ -856,6 +901,7 @@ int run_jbd2_tests(void)
         cmocka_unit_test(test_jbd2_copy_damage),
         cmocka_unit_test(test_jbd2_corruption_sweep),
         cmocka_unit_test(test_jbd2_superblock_refusals),
+        cmocka_unit_test(test_jbd2_log_length),
         cmocka_unit_test(test_jbd2_no_journal),
     };
     int failed;

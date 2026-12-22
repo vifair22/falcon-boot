@@ -1096,7 +1096,9 @@ the CD-ROM and storage variants). A filesystem may issue reads above
 `PASSIVE_LEVEL`, so the lower-disk read runs on a dedicated servicing
 thread, never inline in the dispatch routine, and it is `ZwReadFile` through
 a nonpaged bounce buffer, not a hand-built IRP forwarding the caller's
-mapped MDL.
+mapped MDL. A disk read that fails fails the CD read
+(`STATUS_IO_DEVICE_ERROR`), so Setup retries it or names the file; only bytes
+no extent holds read as zeros (`wj_serve`, `winjumpcore.c`).
 
 Kernel-mode code signing decides where the driver loads. Windows
 kernel-mode driver trust chains to Microsoft's own roots, not to the MOK or
@@ -1642,6 +1644,9 @@ constraints:
   verifies against.
 - The **private key** stays encrypted on p3 under LUKS: never on p2, never in
   the loader.
+  `mkstick create`, `station install` and `update` hold it in a memfd, handed
+  to `openssl` and `sbsign` as `/proc/self/fd/N`; only `--key-out` writes it
+  to a file outside p3.
 
 **Where signing happens.** Two userland routes, one `sign` implementation
 built as a portable static binary for both:
@@ -1699,9 +1704,11 @@ built as a portable static binary for both:
   included (`falcon-appliance/src/shelf.c`). ISOs are read with
   `falcon-core`'s ISO9660/UDF reader. PID 1 and the sign tool are one static
   binary. The image holds the kernel, that binary, `sbsign` with its
-  libcrypto, and the exFAT and vfat modules to write p2.
+  libcrypto, and the modules `modules.list` names: the filesystems, and the
+  buses and drivers a stick and a keyboard are reached through, which
+  Debian's kernel has as modules.
 - **One image per architecture, one kernel source.** The x86-64 and
-  AArch64 appliances are the same recipe on Fedora's kernel for each
+  AArch64 appliances are the same recipe on Debian's LTS kernel for each
   (`falcon-appliance/image/mk-appliance.sh`). Each carries both sd-stubs,
   so either blesses media for either machine (Section 8.1).
 
@@ -3734,8 +3741,14 @@ that asks for the map: it answers E820 from a copy of the loader's map with
 both ranges carved out as reserved (`e820_carve`, host tested), caps E801's
 count of 64 KiB blocks above 16 MiB below the appended region, and passes
 every other INT 15h call, the handler's own AH=87h included, to the BIOS.
-The rig checks it with `make test-bios-probe`, a medium whose boot image
-prints the map it is handed (`falcon-bios/tools/memprobe.S`).
+On the 2000/XP route the drive swap's 1 KiB lies directly below the
+handler's block and is carved out with it. `make test-bios-chain` checks the
+map with a medium whose boot image prints the one it is handed
+(`falcon-bios/tools/memprobe.S`).
+
+What a route stages for a medium (the edits, the appended region, the swap)
+is for that one attempt: a boot that comes back to the menu has forgotten it
+(`vcd_chainload`).
 
 Unlike UEFI's virtual CD, this one outlives the handoff for anything that
 reads through INT 13h, bootmgr and winload included (they drop back to real
@@ -4017,7 +4030,7 @@ flowchart TD
     MBR -- "unreadable, no 0x55AA" --> FAIL
     CP --> JRL{"station-legacy only (legacy_handover, chain_before_handover):<br/>INT 13h, else INT 16h or 15h, leads to a falcon jump block (JRES_MAGIC)<br/>not serving this drive?"}
     MBR --> JRL
-    JRL -- "yes" --> JRR["jres_release: from the block's release record, IVT 13h, 15h, 16h, 18h, 19h<br/>and the BDA's memory and disk counts back where nothing changed them since;<br/>its own USB route's keyboards released (jroute_kbd_release)"]
+    JRL -- "yes" --> JRR["jres_release: from the block's release record, IVT 13h, 15h, 16h, 18h, 19h<br/>and the BDA's memory and disk counts back where nothing changed them since;<br/>its own USB route's keyboards released (jroute_kbd_release);<br/>the USB controllers of both stopped (hcstop.c)"]
     JRL -- "no" --> SW
     JRR --> SW{"the disk not 0x80, swap not no?"}
     SW -- "yes" --> RES["swapres.S to the BDA top - 1 KB (lowmem.c),<br/>IVT 13h to it; DL 0x80"]
@@ -4080,7 +4093,7 @@ flowchart TD
     KB -- "yes" --> KBI["jroute_kbd_install: the keyboard block (jres_install_keyboards),<br/>INT 16h for them on the first one's slot stack, no INT 13h;<br/>INT 15h: the block and 15-16 MB carved; INT 18h, 19h: a cold reset"]
     KB -- "no" --> MBR
     KBI --> MBR["MBR (mbr.c): LBA 0 to 0x7C00, DL = that drive<br/>boot16: real mode, jump 0000:7C00"]
-    MENU -- "Memory test" --> MEM["MEM: the keyboards released (jroute_kbd_release);<br/>MEMTEST.BIN through linux_boot, no initrd, empty command line<br/>fixed at 1 MB: staged at 16 MB, moved down at the handoff"]
+    MENU -- "Memory test" --> MEM["MEM: the keyboards released, their controllers stopped (jroute_kbd_release);<br/>MEMTEST.BIN through linux_boot, no initrd, empty command line<br/>fixed at 1 MB: staged at 16 MB, moved down at the handoff"]
     MENU -- "Escape" --> RF["the keyboards released; INT 18h, else bios_reboot"]
     MBR -- "unreadable, no 0x55AA" --> KBR["jres_remove when the block went in; the keyboards stay up"]
     KBR --> MENU
@@ -4682,7 +4695,9 @@ header). The Manual's Section 10.6 is its reference.
   writes back what undoes the install and leaves what the user owns: LBA
   0's boot code but not its table, so the station partition stays listed
   until the user deletes it. `--full` writes back everything, which is the
-  disk as it was.
+  disk as it was. Another disk is known by its `/dev` name alone, so its run
+  records the signature the install gave it, and `--full` takes that off the
+  disk that carries it and writes nothing to one that does not.
 - **The shelf** is stamped through the tools that own its format:
   `cryptsetup token` (any falcon token already there removed first) or
   `debugfs` writing `/.falcon` into the unmounted ext4, and read back with
@@ -5646,7 +5661,8 @@ booted, and every module present is brought up all the same, the ones
 after the stick's included: taking a controller ends the BIOS's own USB
 keyboard on it, and taking EHCI ends it on the companions too. It becomes
 the next BIOS disk after the ones the BIOS has (the BDA's count at 0x475
-goes up by one). The reverse thunk answers that
+goes up by one). A module with neither the stick nor a keyboard has its
+controllers stopped before the handover. The reverse thunk answers that
 drive, and since there is no virtual CD on this route, its own INT 15h half
 carves the block and the module region out of the memory map (E820, E801's
 two halves, AH=88h). Then the stick's LBA 0 goes to 0x7C00 with DL naming
@@ -5696,8 +5712,19 @@ What happens to them next is the next route's:
 - `MEM` and Escape release them (serial says so): memtest86+ drives the
   keyboard itself and tests the memory the modules sit in, and INT 18h
   goes back to the BIOS. Only a PS/2 keyboard answers from there.
+  station-legacy's `MEM`, encrypted shelf and Escape release its own the
+  same way (`leaving` in `station.h`).
 - station-legacy's chain to a system on another disk releases them with
   any jump block that does not serve that disk (11.5.2).
+
+**Stopping the controllers.** A running controller reads and writes its
+module's slot every millisecond (UHCI's frame list, OHCI's frame number), so
+a module that stops being needed has its controllers halted
+(`hw/usb/hcstop.c`; serial says how many) before anything else gets the
+memory: when the route comes back, for a module with no keyboard; when the
+keyboards are released; when the route runs again; and in `jres_release`, for
+the modules the released block's entries point into. Halted only: the system
+that starts next resets them.
 
 **The drive number.** `boot_module_disk`, which hands over for both `USB`
 and `PCC`, numbers the disk by what is on it. A disk with a partition
@@ -5813,7 +5840,9 @@ behind a `usb-hub` behind another, and `kbd-ehci` on a root port of an ICH9 EHCI
 where it enables at high speed and `EHCI.MOD` hands it to the companion.
 `kbd-legacy` boots station-legacy from the stick instead (`mkstick station
 install --bios --legacy` on an image) and types Escape into its menu,
-which runs on top of the resident. Two more put the keyboard on the UHCI
+which runs on top of the resident. `usb-back` gives the `USB` route a tablet on an OHCI
+and nothing else, and the frame number that controller writes to memory
+must stand still once the route is back. Two more put the keyboard on the UHCI
 with no stick, so the `USB` route comes back with it up: `kbd-giveup`
 types Enter on the failure page and Escape on jump's menu, judged by the
 keyboards released before INT 18h; `kbd-hdd` chooses the disk row instead

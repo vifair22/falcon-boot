@@ -390,6 +390,8 @@ static void enter_kernel(uint32_t entry, uint32_t zeropage, uint32_t from,
         __asm__ __volatile__("hlt");
 }
 
+void (*linux_before_handover)(void);
+
 int linux_boot(const linux_object *kernel, const linux_object *initrd,
                unsigned n_initrd, const char *cmdline, void (*last)(void))
 {
@@ -572,6 +574,8 @@ int linux_boot(const linux_object *kernel, const linux_object *initrd,
 
     if (last != (void (*)(void))0)
         last();
+    if (linux_before_handover != (void (*)(void))0)
+        linux_before_handover();
     fill_screen_info(zp);
     enter_kernel((uint32_t)load_at, ZEROPAGE_ADDR, (uint32_t)geom.stage_at,
                  geom.stage_at != 0 ? (uint32_t)pm_len : 0u);

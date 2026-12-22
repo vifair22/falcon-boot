@@ -512,7 +512,7 @@ stn_status stn_backup_encode(const stn_backup *b, uint8_t *hdr)
             return STN_ERR_ARG;
         put_le16(r, (uint16_t)b->runs[i].disk);
         put_le16(r + 2, (uint16_t)b->runs[i].kind);
-        put_le32(r + 4, 0);
+        put_le32(r + 4, b->runs[i].sig);
         put_le64(r + 8, b->runs[i].lba);
         put_le64(r + 16, b->runs[i].sectors);
     }
@@ -555,6 +555,7 @@ stn_status stn_backup_decode(const uint8_t *hdr, size_t len, stn_backup *b)
 
         b->runs[i].disk = (uint32_t)r[0] | ((uint32_t)r[1] << 8);
         b->runs[i].kind = (uint32_t)r[2] | ((uint32_t)r[3] << 8);
+        b->runs[i].sig = get_le32(r + 4);
         b->runs[i].lba = get_le64(r + 8);
         b->runs[i].sectors = get_le64(r + 16);
         if (b->runs[i].disk >= b->n_disks || b->runs[i].sectors == 0u ||
@@ -604,6 +605,7 @@ stn_status stn_backup_run(stn_backup *b, uint32_t disk, stn_run_kind kind,
     b->runs[b->n_runs].kind = (uint32_t)kind;
     b->runs[b->n_runs].lba = lba;
     b->runs[b->n_runs].sectors = sectors;
+    b->runs[b->n_runs].sig = 0;
     b->n_runs++;
     return STN_OK;
 }
@@ -629,6 +631,24 @@ int stn_run_restores(const stn_run *r, int full)
 int stn_run_whole_lba0(const stn_run *r, int full)
 {
     return r != NULL && r->kind == STN_RUN_LBA0 && full;
+}
+
+int stn_sig_restore(const stn_run *r, const uint8_t *saved, uint8_t *cur,
+                    size_t len)
+{
+    if (r == NULL || saved == NULL || cur == NULL || len < 512u ||
+        r->kind != STN_RUN_SIG)
+        return 0;
+    if (r->sig != 0u) {
+        if (get_le32(cur + MBR_SIG_OFF) != r->sig)
+            return 0;
+    } else if (memcmp(cur, saved, MBR_SIG_OFF) != 0 ||
+               memcmp(cur + MBR_SIG_OFF + 4u, saved + MBR_SIG_OFF + 4u,
+                      len - MBR_SIG_OFF - 4u) != 0) {
+        return 0;
+    }
+    memcpy(cur + MBR_SIG_OFF, saved + MBR_SIG_OFF, 4);
+    return 1;
 }
 
 unsigned stn_min_mib(uint32_t sector)

@@ -62,7 +62,8 @@ VDISK_X86_DDK := $(call vdisk_ddk,i686-w64-mingw32-gcc)
 VDISK_X64_INC := $(if $(VDISK_X64_DDK),-isystem $(VDISK_X64_DDK),)
 VDISK_X86_INC := $(if $(VDISK_X86_DDK),-isystem $(VDISK_X86_DDK),)
 
-$(OBJ)/vdisk-x64/vdisk.o: $(VDISK_SRC) falcon-vdisk/src/vdiskio.h
+$(OBJ)/vdisk-x64/vdisk.o: $(VDISK_SRC) falcon-vdisk/src/vdiskio.h \
+		falcon-winjump/src/winjumpcore.h
 	@mkdir -p $(@D)
 	x86_64-w64-mingw32-gcc $(VDISK_CFLAGS) $(VDISK_X64_INC) -c -o $@ $<
 $(OBJ)/vdisk-x64/%.o: %.c
@@ -70,7 +71,8 @@ $(OBJ)/vdisk-x64/%.o: %.c
 	x86_64-w64-mingw32-gcc $(VDISK_CFLAGS) $(VDISK_X64_INC) -MMD -MF $@.d \
 		-c -o $@ $<
 
-$(OBJ)/vdisk-x86/vdisk.o: $(VDISK_SRC) falcon-vdisk/src/vdiskio.h
+$(OBJ)/vdisk-x86/vdisk.o: $(VDISK_SRC) falcon-vdisk/src/vdiskio.h \
+		falcon-winjump/src/winjumpcore.h
 	@mkdir -p $(@D)
 	i686-w64-mingw32-gcc $(VDISK_CFLAGS) $(VDISK_X86_INC) -c -o $@ $<
 $(OBJ)/vdisk-x86/%.o: %.c
