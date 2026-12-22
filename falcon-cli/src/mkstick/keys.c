@@ -2,8 +2,10 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <unistd.h>
 
 #include <common/log.h>
 #include <common/proc.h>
@@ -27,13 +29,34 @@ cli_status mok_paths(mok_keys *k, const char *dir)
     return rc;
 }
 
+cli_status mok_key_in_memory(mok_keys *k)
+{
+    int fd = memfd_create("falcon-mok.key", 0);
+
+    if (fd < 0)
+        return set_error_errno(CLI_ERR_IO, "memfd_create");
+    k->in_memory = 1;
+    k->key_fd = fd;
+    (void)snprintf(k->key, sizeof k->key, "/proc/self/fd/%d", fd);
+    return CLI_OK;
+}
+
+void mok_key_close(mok_keys *k)
+{
+    if (!k->in_memory)
+        return;
+    (void)close(k->key_fd);
+    k->in_memory = 0;
+    k->key[0] = '\0';
+}
+
 cli_status mok_generate(const mok_keys *k, const char *cn)
 {
     char subject[512];
     mode_t old_umask;
     cli_status rc;
 
-    if (util_is_file(k->key))
+    if (!k->in_memory && util_is_file(k->key))
         return set_error(CLI_ERR_EXISTS,
                          "%s already exists; refusing to replace a MOK key "
                          "that existing signatures depend on", k->key);
@@ -112,7 +135,7 @@ cli_status mok_import(const mok_keys *k, const char *key, const char *cert)
     mode_t old_umask;
     cli_status rc;
 
-    if (util_is_file(k->key))
+    if (!k->in_memory && util_is_file(k->key))
         return set_error(CLI_ERR_EXISTS,
                          "%s already exists; refusing to replace a MOK key "
                          "that existing signatures depend on", k->key);

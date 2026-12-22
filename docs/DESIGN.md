@@ -1642,6 +1642,9 @@ constraints:
   verifies against.
 - The **private key** stays encrypted on p3 under LUKS: never on p2, never in
   the loader.
+  `mkstick create`, `station install` and `update` hold it in a memfd, handed
+  to `openssl` and `sbsign` as `/proc/self/fd/N`; only `--key-out` writes it
+  to a file outside p3.
 
 **Where signing happens.** Two userland routes, one `sign` implementation
 built as a portable static binary for both:

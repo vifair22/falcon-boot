@@ -31,10 +31,9 @@ cli_status cleanup_push_crypt(const char *mapper_name);
 cli_status cleanup_push_loop(const char *loop_dev);
 cli_status cleanup_push_rmdir(const char *dir);
 
-/* A directory that held key material: every regular file in it is overwritten
- * and unlinked before the directory goes. Registered the moment the directory
- * is created, so that a Ctrl-C between `openssl req` and the copy onto p3
- * cannot leave the private key sitting in /tmp. */
+/* A directory of certificates and signed loaders: every regular file in it is
+ * overwritten and unlinked before the directory goes. Registered the moment
+ * the directory is created, so a Ctrl-C leaves nothing in /tmp. */
 cli_status cleanup_push_shreddir(const char *dir);
 
 /* Release the most recently registered resource, reporting failure. This is
