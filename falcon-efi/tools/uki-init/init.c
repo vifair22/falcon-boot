@@ -37,6 +37,7 @@
 #include <sys/mount.h>
 #include <sys/reboot.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 #if defined(__x86_64__)
 #include <cpuid.h>
@@ -172,6 +173,19 @@ static ssize_t read_file(const char *path, unsigned char *buf, size_t cap)
 #define FALCON_GUID "50614485-081b-4b7c-8b54-2abeffdf2fb3"
 #define EFIVARS "/sys/firmware/efi/efivars"
 
+/* Debian builds efivarfs as a module, which mk-test-uki.sh stages as
+ * /efivarfs.ko; a kernel with it built in comes with no file. */
+static void efivarfs_load(void)
+{
+    int fd = open("/efivarfs.ko", O_RDONLY | O_CLOEXEC);
+
+    if (fd < 0)
+        return;
+    if (syscall(SYS_finit_module, fd, "", 0) != 0)
+        outf("FALCON-BLI-EFIVARFS module refused\n");
+    (void)close(fd);
+}
+
 static void bli_var(const char *name, const char *guid)
 {
     unsigned char buf[512];
@@ -292,6 +306,7 @@ static void bli_report(void)
 
     (void)mkdir("/sys", 0755);
     (void)mount("sysfs", "/sys", "sysfs", 0, NULL);
+    efivarfs_load();
     if (mount("efivarfs", EFIVARS, "efivarfs", MS_RDONLY, NULL) != 0)
         outf("FALCON-BLI-EFIVARFS unavailable\n");
     for (i = 0; i < sizeof loader / sizeof loader[0]; i++)
