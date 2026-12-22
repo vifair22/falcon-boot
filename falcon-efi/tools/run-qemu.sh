@@ -45,6 +45,9 @@
 # (this is how the mkstick acceptance run boots a stick the TOOL built, with
 # the MOK that RUN generated, rather than the rig's throwaway key):
 #   STICK_IMG   the --stick disk image      (default build/test-stick.img)
+#   STICK_BUS   usb puts the --stick image on an xHCI as a USB stick, with a
+#               USB keyboard beside it, rather than on the machine's own disk
+#               bus (x86-64)
 #   MOK_VARS    the varstore template --secboot starts from
 #               (default build/mok-test/OVMF_VARS.secboot.mok.fd).
 #               mk-test-mok.sh writes a second one beside it,
@@ -258,6 +261,11 @@ if [[ "${BIOS:-0}" -eq 1 ]]; then
     [[ "$STICK" -eq 1 ]] && DRIVES=(-drive "format=raw,file=$STICK_IMG")
 elif [[ "$STICK" -eq 1 ]]; then
     DRIVES=(-drive "format=raw,file=$STICK_IMG")
+    [[ ${STICK_BUS:-} == usb ]] &&
+        DRIVES=(-drive "if=none,id=stick,format=raw,file=$STICK_IMG"
+                -device qemu-xhci,id=xhci
+                -device usb-storage,bus=xhci.0,drive=stick
+                -device usb-kbd,bus=xhci.0)
 else
     DRIVES=(-drive "format=raw,file=fat:rw:$ESP")
     if [[ -f "$BUILD/test-exfat.img" ]]; then
