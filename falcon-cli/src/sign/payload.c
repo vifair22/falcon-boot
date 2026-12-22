@@ -715,18 +715,14 @@ static int fatvol_open(fatvol *v, const char *img, uint64_t off, uint64_t len,
         return SGN_ERR_IO;
     }
 
-    if (snprintf(v->mnt, sizeof(v->mnt), "%s/falcon-sign-mnt-%ld-%ld", work,
-                 (long)getpid(), idx) >= (int)sizeof(v->mnt)) {
-        sgn_set_error(SGN_ERR_NOSPACE, "the mount point path is too long");
-        v->mnt[0] = '\0';
-        fatvol_close(v);
-        return SGN_ERR_NOSPACE;
-    }
-    if (mkdir(v->mnt, 0700) != 0 && errno != EEXIST) {
-        sgn_set_error_errno(SGN_ERR_IO, "mkdir '%s'", v->mnt);
-        v->mnt[0] = '\0';
-        fatvol_close(v);
-        return SGN_ERR_IO;
+    {
+        int rc = sgn_work_dir(work, "falcon-sign-mnt", v->mnt,
+                              sizeof(v->mnt));
+
+        if (rc != SGN_OK) {
+            fatvol_close(v);
+            return rc;
+        }
     }
 
     /* Narrow on purpose: this is media the user did not produce, so nothing

@@ -568,12 +568,8 @@ static int bless_loader(const options *o, iso_view *view,
         snprintf(out_efi, sizeof(out_efi), "%s/%s", blessed_dir, efi_name)
             >= (int)sizeof(out_efi) ||
         snprintf(manifest_path, sizeof(manifest_path), "%s/manifest",
-                 blessed_dir) >= (int)sizeof(manifest_path) ||
-        snprintf(work_dir, sizeof(work_dir), "%s/falcon-sign-%ld", o->work,
-                 (long)getpid()) >= (int)sizeof(work_dir) ||
-        snprintf(work_loader, sizeof(work_loader), "%s/loader.efi", work_dir)
-            >= (int)sizeof(work_loader)) {
-        sgn_set_error(SGN_ERR_NOSPACE, "the staging paths are too long");
+                 blessed_dir) >= (int)sizeof(manifest_path)) {
+        sgn_set_error(SGN_ERR_NOSPACE, "the stick's path is too long");
         return SGN_ERR_NOSPACE;
     }
 
@@ -618,9 +614,15 @@ static int bless_loader(const options *o, iso_view *view,
 
     rc = sgn_mkdir_p(blessed_dir);
     if (rc == SGN_OK)
-        rc = sgn_mkdir_p(work_dir);
+        rc = sgn_work_dir(o->work, "falcon-sign", work_dir, sizeof(work_dir));
     if (rc != SGN_OK)
         return rc;
+    if (snprintf(work_loader, sizeof(work_loader), "%s/loader.efi", work_dir)
+            >= (int)sizeof(work_loader)) {
+        sgn_set_error(SGN_ERR_NOSPACE, "the staging paths are too long");
+        (void)rmdir(work_dir);
+        return SGN_ERR_NOSPACE;
+    }
 
     sgn_log(SGN_LOG_INFO, "extracting the loader");
     rc = iso_view_extract(view, member, work_loader);
@@ -912,16 +914,8 @@ static int bless(const options *o)
         snprintf(out_uki, sizeof(out_uki), "%s/%s", blessed_dir, uki_name)
             >= (int)sizeof(out_uki) ||
         snprintf(manifest_path, sizeof(manifest_path), "%s/manifest",
-                 blessed_dir) >= (int)sizeof(manifest_path) ||
-        snprintf(work_dir, sizeof(work_dir), "%s/falcon-sign-%ld", o->work,
-                 (long)getpid()) >= (int)sizeof(work_dir) ||
-        snprintf(work_kernel, sizeof(work_kernel), "%s/vmlinuz", work_dir)
-            >= (int)sizeof(work_kernel) ||
-        snprintf(work_initrd, sizeof(work_initrd), "%s/initrd", work_dir)
-            >= (int)sizeof(work_initrd) ||
-        snprintf(work_uki, sizeof(work_uki), "%s/unsigned.uki", work_dir)
-            >= (int)sizeof(work_uki)) {
-        sgn_set_error(SGN_ERR_NOSPACE, "the staging paths are too long");
+                 blessed_dir) >= (int)sizeof(manifest_path)) {
+        sgn_set_error(SGN_ERR_NOSPACE, "the stick's path is too long");
         rc = SGN_ERR_NOSPACE;
         goto out;
     }
@@ -975,9 +969,20 @@ static int bless(const options *o)
     rc = sgn_mkdir_p(blessed_dir);
     if (rc != SGN_OK)
         goto out;
-    rc = sgn_mkdir_p(work_dir);
+    rc = sgn_work_dir(o->work, "falcon-sign", work_dir, sizeof(work_dir));
     if (rc != SGN_OK)
         goto out;
+    if (snprintf(work_kernel, sizeof(work_kernel), "%s/vmlinuz", work_dir)
+            >= (int)sizeof(work_kernel) ||
+        snprintf(work_initrd, sizeof(work_initrd), "%s/initrd", work_dir)
+            >= (int)sizeof(work_initrd) ||
+        snprintf(work_uki, sizeof(work_uki), "%s/unsigned.uki", work_dir)
+            >= (int)sizeof(work_uki)) {
+        sgn_set_error(SGN_ERR_NOSPACE, "the staging paths are too long");
+        (void)rmdir(work_dir);
+        rc = SGN_ERR_NOSPACE;
+        goto out;
+    }
 
     sgn_log(SGN_LOG_INFO, "extracting kernel");
     rc = iso_view_extract(view, kernel_member, work_kernel);
